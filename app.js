@@ -421,8 +421,9 @@
     $("switchRealFromDemo1").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo2").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo3").classList.toggle("hidden", state.demoLock);
-    const demoGuideBanner = $("demoGuideLinkBanner");
-    if (demoGuideBanner) demoGuideBanner.classList.toggle("hidden", !state.demoLock);
+    document.querySelectorAll(".demo-guide-link").forEach((el) => {
+      el.classList.toggle("hidden", !state.demoLock);
+    });
     const setupDemoGuideRow = $("setupDemoGuideRow");
     if (setupDemoGuideRow) setupDemoGuideRow.classList.toggle("hidden", !state.demoLock);
     if (state.demoLock) {
