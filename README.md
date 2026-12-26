@@ -30,7 +30,11 @@ Du kannst die App entweder **direkt über die gehostete URL** nutzen (alle Zugan
 
 ### Schritt 1: Home Assistant & `mbapi2020` einrichten
 
-1. Installiere in Home Assistant über **HACS** die Integration **MercedesME 2020 (`mbapi2020`)** und melde dein Mercedes-me-Konto an.
+1. Installiere in Home Assistant über **HACS** die Integration **MercedesME 2020 (`mbapi2020`)** und melde dich dort mit einem **separaten Mercedes-me-Konto** an.
+
+   > [!IMPORTANT]
+   > **Separates Mercedes-me-Konto verwenden:** Lege für Home Assistant unbedingt ein eigenes, separates Mercedes-me-Konto an und gib diesem Konto im Mercedes-me-Portal als **Mitbenutzer** Zugriff auf dein Fahrzeug. So bleibt dein Hauptkonto in der Mercedes-App unberührt und wird nicht durch API-Abfragen beeinträchtigt oder abgemeldet.
+
 2. Notiere dir den Entity-Präfix deines Fahrzeugs in Home Assistant (z. B. `mein_glc_eq` aus `sensor.mein_glc_eq_odometer`).
 3. Kopiere die Vorlage [docs/fahrtenbuch_ev.example.yaml](docs/fahrtenbuch_ev.example.yaml) nach `/config/packages/fahrtenbuch_ev.yaml` und ersetze `mein_glc_eq` durch deinen Entity-Präfix.
    - Achte darauf, dass in deiner `configuration.yaml` Packages aktiviert sind:
