@@ -14,7 +14,9 @@
 
   const state = {
     activeTab: "logbook",
+    demoLock: false, // true when opened with ?demo=1
     dataSource: "demo", // "real" | "demo"
+    syncStatus: "", // "" | "ok" | "busy" | "err"
     classEnabled: false,
     hierarchyView: "all", // "all" | "days" | "weeks" | "months" | "years"
     selectedMonth: "all", // "all" | "YYYY-MM"
@@ -66,20 +68,58 @@
     return `<svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
   }
 
+  let bannerTimer = null;
   function showBanner(text, type) {
     const el = $("statusBanner");
     el.className = `status-banner ${type || "info"}`;
     $("statusText").textContent = text;
     el.classList.remove("hidden");
+    if (bannerTimer) clearTimeout(bannerTimer);
+    if (type !== "error") {
+      bannerTimer = setTimeout(() => hideBanner(), 3600);
+    }
   }
 
   function hideBanner() {
+    if (bannerTimer) clearTimeout(bannerTimer);
     $("statusBanner").classList.add("hidden");
   }
 
   function setSyncDot(status) {
+    state.syncStatus = status || "";
     const dot = $("syncDot");
-    dot.className = "sync-dot" + (status ? ` ${status}` : "");
+    if (dot) dot.className = "sync-dot" + (status ? ` ${status}` : "");
+    updateGlobalSyncIndicator();
+  }
+
+  function updateGlobalSyncIndicator() {
+    const gDot = $("globalSyncDot");
+    const sBtn = $("setupBtn");
+    if (!gDot || !sBtn) return;
+
+    if (state.syncStatus === "busy") {
+      gDot.className = "sync-dot busy";
+      sBtn.title = "Synchronisiere…";
+      return;
+    }
+    if (state.syncStatus === "err") {
+      gDot.className = "sync-dot err";
+      sBtn.title = "Sync-Fehler — Setup öffnen";
+      return;
+    }
+    if (isDemo()) {
+      gDot.className = "sync-dot ok";
+      sBtn.title = state.demoLock ? "Setup (Demo-Ansicht)" : "Setup & Einstellungen (Demo aktiv)";
+      return;
+    }
+    if (state.rawRealCsv) {
+      gDot.className = "sync-dot ok";
+      const zPart = state.realZaptecSessions.length > 0 ? ` · Zaptec (${state.realZaptecSessions.length})` : "";
+      sBtn.title = `Sync OK (${state.trips.length} Fahrten${zPart}) — Setup öffnen`;
+    } else {
+      gDot.className = "sync-dot";
+      sBtn.title = "Noch nicht synchronisiert — Setup öffnen";
+    }
   }
 
   function getTripMeta(tripId) {
@@ -352,11 +392,13 @@
     }
   }
 
-  /* ---------- Render Header & Banners ---------- */
+  /* ---------- Render Header, Setup Status & Banners ---------- */
   function renderHeader() {
     const toggleBtn = $("toggleClassBtn");
     toggleBtn.classList.toggle("active", state.classEnabled);
     toggleBtn.setAttribute("aria-pressed", String(state.classEnabled));
+    const lbl = $("toggleClassLabel");
+    if (lbl) lbl.textContent = state.classEnabled ? "An" : "Aus";
 
     $("srcRealBtn").classList.toggle("active", !isDemo());
     $("srcDemoBtn").classList.toggle("active", isDemo());
@@ -366,44 +408,53 @@
     $("tabLogbook").classList.toggle("hidden", state.activeTab !== "logbook");
     $("tabStats").classList.toggle("hidden", state.activeTab !== "stats");
 
+    // Demo banners (hide "Zu Echte Daten" when locked via ?demo=1)
     $("demoBannerLogbook").classList.toggle("hidden", !isDemo());
     $("demoBannerStats").classList.toggle("hidden", !isDemo());
+    $("switchRealFromDemo1").classList.toggle("hidden", state.demoLock);
+    $("switchRealFromDemo2").classList.toggle("hidden", state.demoLock);
 
-    // Header Zaptec Connection Pill
-    const zPill = $("zaptecHeaderPill");
+    // Hide private sync sections completely in pure ?demo=1 showcase mode
+    $("setupDataSourceRow").classList.toggle("hidden", state.demoLock);
+    $("setupHaSection").classList.toggle("hidden", state.demoLock);
+    $("setupZaptecSection").classList.toggle("hidden", state.demoLock);
+    $("setupBackupSection").classList.toggle("hidden", state.demoLock);
+    $("setupHaBadge").classList.toggle("hidden", state.demoLock);
+    $("setupZaptecBadge").classList.toggle("hidden", state.demoLock);
+
+    // Setup Modal Status Badges
+    const haBadge = $("setupHaBadge");
+    const haLabel = $("setupHaLabel");
+    if (!state.demoLock && haBadge && haLabel) {
+      if (state.rawRealCsv) {
+        haBadge.className = "zaptec-status-pill connected";
+        haLabel.textContent = `HA Sync (${state.trips.length})`;
+      } else {
+        haBadge.className = "zaptec-status-pill";
+        haLabel.textContent = "HA: aus";
+      }
+    }
+
+    const zPill = $("setupZaptecBadge");
     const zDot = $("zaptecHeaderDot");
     const zLabel = $("zaptecHeaderLabel");
-    if (isDemo()) {
-      zPill.className = "zaptec-status-pill demo";
-      zDot.className = "sync-dot ok";
-      zLabel.textContent = `Zaptec Demo (${state.zaptecSessions.length})`;
-      zPill.title = "Demo-Modus: fiktive Zaptec-Sitzungen aktiv";
-    } else if (state.realZaptecSessions.length > 0) {
-      zPill.className = "zaptec-status-pill connected";
-      zDot.className = "sync-dot ok";
-      zLabel.textContent = `Zaptec (${state.realZaptecSessions.length})`;
-      const zMeta = D.readJson(D.STORAGE_KEYS.zaptecMeta, null);
-      zPill.title = zMeta && zMeta.syncedAt
-        ? `Zaptec verbunden • Stand ${D.formatDateCH(new Date(zMeta.syncedAt))} ${D.formatTime(new Date(zMeta.syncedAt))}`
-        : "Zaptec verbunden";
-    } else {
-      zPill.className = "zaptec-status-pill";
-      zDot.className = "sync-dot";
-      zLabel.textContent = "Zaptec aus";
-      zPill.title = "Zaptec noch nicht verbunden — klicken zum Einrichten";
+    if (zPill && zDot && zLabel) {
+      if (isDemo()) {
+        zPill.className = "zaptec-status-pill demo";
+        zDot.className = "sync-dot ok";
+        zLabel.textContent = `Zaptec Demo (${state.zaptecSessions.length})`;
+      } else if (state.realZaptecSessions.length > 0) {
+        zPill.className = "zaptec-status-pill connected";
+        zDot.className = "sync-dot ok";
+        zLabel.textContent = `Zaptec (${state.realZaptecSessions.length})`;
+      } else {
+        zPill.className = "zaptec-status-pill";
+        zDot.className = "sync-dot";
+        zLabel.textContent = "Zaptec aus";
+      }
     }
 
-    if (state.trips.length === 0) {
-      $("headerSubline").textContent = !isDemo()
-        ? "Noch keine echten CSV-Daten geladen — öffne HA Sync"
-        : "Keine Fahrten vorhanden";
-      return;
-    }
-
-    const latest = state.trips[state.trips.length - 1];
-    const odo = latest.endKm !== null ? `${D.formatSwissInt(latest.endKm)} km` : "–";
-    const srcTag = isDemo() ? "Demo-Modus" : "Echte Daten";
-    $("headerSubline").textContent = `${srcTag} • ${state.trips.length} Fahrten • Stand ${D.formatDateCH(latest.startDt)} • ${odo}`;
+    updateGlobalSyncIndicator();
   }
 
   /* ---------- Render Tab 1: KPIs & Classification ---------- */
@@ -683,7 +734,7 @@
             <span class="trip-num">#${trip.tripNumber}</span>
             <span>${D.formatTime(trip.startDt)} → ${D.formatTime(trip.endDt)}</span>
             ${trip.durationMin ? `<span>(${D.formatDurationMin(trip.durationMin)})</span>` : ""}
-            ${odoStr ? `<span>• ${odoStr}</span>` : ""}
+            ${odoStr ? `<span class="trip-odo-desktop">• ${odoStr}</span>` : ""}
             ${socStr ? `<span class="trip-soc">• ${socStr}</span>` : ""}
             ${preBadge}
             ${catPill}
@@ -1016,11 +1067,20 @@
     }
 
     const weatherInfo = D.describeWeather(trip.weatherRaw, null);
-    const tempDisplay = trip.hasValidCsvTemp
-      ? (trip.ambientTempStart !== null && trip.ambientTempEnd !== null && trip.ambientTempStart !== trip.ambientTempEnd
-        ? `${D.formatSwissDecimal(trip.ambientTempStart, 1)}°C → ${D.formatSwissDecimal(trip.ambientTempEnd, 1)}°C`
-        : `${D.formatSwissDecimal(trip.ambientTempStart ?? trip.ambientTempEnd, 1)}°C`)
-      : "Lade via Open-Meteo…";
+    const useGpsWeather = !isDemo() && Boolean(startCoord || endCoord);
+    const tempDisplay = useGpsWeather
+      ? "Lade via GPS…"
+      : (trip.hasValidCsvTemp
+        ? (trip.ambientTempStart !== null && trip.ambientTempEnd !== null && trip.ambientTempStart !== trip.ambientTempEnd
+          ? `${D.formatSwissDecimal(trip.ambientTempStart, 1)}°C → ${D.formatSwissDecimal(trip.ambientTempEnd, 1)}°C`
+          : `${D.formatSwissDecimal(trip.ambientTempStart ?? trip.ambientTempEnd, 1)}°C`)
+        : "Lade via Open-Meteo…");
+    const weatherDisplay = useGpsWeather
+      ? "Lade via GPS…"
+      : (trip.weatherRaw ? `${weatherInfo.icon} ${esc(weatherInfo.label)}` : "Lade via Open-Meteo…");
+    const weatherSub = useGpsWeather
+      ? "Open-Meteo (Fahrort)"
+      : (trip.weatherRaw ? "Demo / HA-Log" : "Open-Meteo");
 
     const altDisplayStart = trip.altStart !== null ? `${Math.round(trip.altStart)} m` : "–";
     const altDisplayEnd = trip.altEnd !== null ? `${Math.round(trip.altEnd)} m` : "–";
@@ -1114,12 +1174,12 @@
           <div class="stat-box">
             <div class="stat-box-label">Aussentemperatur</div>
             <div id="detailTempVal" class="stat-box-val">${esc(tempDisplay)}</div>
-            <div id="detailTempSub" class="stat-box-sub">${trip.hasValidCsvTemp ? "Aus HA-Log" : "Open-Meteo Fallback"}</div>
+            <div id="detailTempSub" class="stat-box-sub">${weatherSub}</div>
           </div>
           <div class="stat-box">
             <div class="stat-box-label">Wetterlage</div>
-            <div id="detailWeatherVal" class="stat-box-val">${trip.weatherRaw ? `${weatherInfo.icon} ${esc(weatherInfo.label)}` : "Lade via Open-Meteo…"}</div>
-            <div id="detailWeatherSub" class="stat-box-sub">${trip.weatherRaw ? "Aus HA-Log" : "Open-Meteo Fallback"}</div>
+            <div id="detailWeatherVal" class="stat-box-val">${weatherDisplay}</div>
+            <div id="detailWeatherSub" class="stat-box-sub">${weatherSub}</div>
           </div>
         </div>
       </div>
@@ -1457,35 +1517,52 @@
       elevBox.innerHTML = `<div class="kpi-sub">Keine GPS-Koordinaten für Höhenprofil vorhanden.</div>`;
     }
 
-    // 3. Open-Meteo Weather & Temperature Fallback (Punkt 6)
-    const needsTemp = !trip.hasValidCsvTemp;
-    const needsWeather = !trip.weatherRaw;
-    if ((needsTemp || needsWeather) && (startCoord || endCoord)) {
+    // 3. Location-accurate Open-Meteo GPS weather (always preferred in Real Mode over fixed HA weather.home!)
+    const useGpsWeather = !isDemo() && Boolean(startCoord || endCoord);
+    const needsWeather = useGpsWeather || !trip.hasValidCsvTemp || !trip.weatherRaw;
+    if (needsWeather && (startCoord || endCoord)) {
       try {
-        const wx = await D.fetchHistoricalWeather(startCoord || endCoord, trip.startDt);
+        const distinctEnd = startCoord && endCoord && D.haversineMeters(startCoord.lat, startCoord.lon, endCoord.lat, endCoord.lon) > 3000;
+        const [wxStart, wxEnd] = await Promise.all([
+          D.fetchHistoricalWeather(startCoord || endCoord, trip.startDt),
+          distinctEnd ? D.fetchHistoricalWeather(endCoord, trip.endDt || trip.startDt) : Promise.resolve(null)
+        ]);
         if (state.activeDetailTripId !== trip.id) return;
-        if (wx) {
-          if (needsTemp) {
-            const tv = $("detailTempVal");
-            const ts = $("detailTempSub");
-            if (tv) tv.textContent = `${D.formatSwissDecimal(wx.tempC, 1)}°C`;
-            if (ts) ts.textContent = "Via Open-Meteo";
+        const tv = $("detailTempVal");
+        const ts = $("detailTempSub");
+        const wv = $("detailWeatherVal");
+        const ws = $("detailWeatherSub");
+
+        if (wxStart) {
+          if (tv) {
+            if (wxEnd && Math.abs(wxEnd.tempC - wxStart.tempC) >= 0.3) {
+              tv.textContent = `${D.formatSwissDecimal(wxStart.tempC, 1)}°C → ${D.formatSwissDecimal(wxEnd.tempC, 1)}°C`;
+            } else {
+              tv.textContent = `${D.formatSwissDecimal(wxStart.tempC, 1)}°C`;
+            }
           }
-          if (needsWeather && wx.wmoCode !== null) {
-            const info = D.describeWeather(null, wx.wmoCode);
-            const wv = $("detailWeatherVal");
-            const ws = $("detailWeatherSub");
-            if (wv) wv.textContent = `${info.icon} ${info.label}`;
-            if (ws) ws.textContent = "Via Open-Meteo";
+          if (ts) ts.textContent = distinctEnd ? "Open-Meteo (Start → Ziel GPS)" : "Open-Meteo (Fahrort GPS)";
+          if (wxStart.wmoCode !== null && wv) {
+            const info = D.describeWeather(null, wxStart.wmoCode);
+            wv.textContent = `${info.icon} ${info.label}`;
+            if (ws) ws.textContent = "Open-Meteo (Fahrort GPS)";
           }
         } else {
-          if (needsTemp && $("detailTempVal")) $("detailTempVal").textContent = "–";
-          if (needsWeather && $("detailWeatherVal")) $("detailWeatherVal").textContent = "🌡️ Keine Wetterdaten";
+          // Offline fallback to HA log if Open-Meteo unreachable
+          if (tv) tv.textContent = trip.hasValidCsvTemp ? `${D.formatSwissDecimal(trip.ambientTempStart ?? trip.ambientTempEnd, 1)}°C` : "–";
+          if (ts) ts.textContent = trip.hasValidCsvTemp ? "HA-Log (Fallback)" : "Nicht verfügbar";
+          if (wv) {
+            const info = D.describeWeather(trip.weatherRaw, null);
+            wv.textContent = `${info.icon} ${info.label}`;
+          }
+          if (ws) ws.textContent = trip.weatherRaw ? "HA-Log (Fallback)" : "Nicht verfügbar";
         }
       } catch {
         if (state.activeDetailTripId !== trip.id) return;
-        if (needsTemp && $("detailTempVal")) $("detailTempVal").textContent = "–";
-        if (needsWeather && $("detailWeatherVal")) $("detailWeatherVal").textContent = "🌡️ Offline / nicht verfügbar";
+        const tv = $("detailTempVal");
+        if (tv && tv.textContent.startsWith("Lade")) tv.textContent = trip.hasValidCsvTemp ? `${D.formatSwissDecimal(trip.ambientTempStart ?? trip.ambientTempEnd, 1)}°C` : "–";
+        const wv = $("detailWeatherVal");
+        if (wv && wv.textContent.startsWith("Lade")) wv.textContent = "🌡️ Offline / nicht verfügbar";
       }
     }
   }
@@ -2143,8 +2220,11 @@
 
   /* ---------- Actions & Event Wiring ---------- */
   function switchDataSource(src) {
+    if (state.demoLock && src !== "demo") return;
     state.dataSource = src;
-    localStorage.setItem(D.STORAGE_KEYS.dataSource, src);
+    if (!state.demoLock) {
+      localStorage.setItem(D.STORAGE_KEYS.dataSource, src);
+    }
     state.selectedMonth = "all";
     state.selectedYear = "all";
     state.filterCategory = "all";
@@ -2207,12 +2287,7 @@
     $("srcDemoBtn").onclick = () => switchDataSource("demo");
     $("switchRealFromDemo1").onclick = () => switchDataSource("real");
     $("switchRealFromDemo2").onclick = () => switchDataSource("real");
-    $("haSyncBtn").onclick = openSyncModal;
-    $("zaptecHeaderPill").onclick = () => {
-      openSyncModal();
-      const el = $("cfgZaptecUrl");
-      if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
-    };
+    $("setupBtn").onclick = openSyncModal;
     $("exportCsvBtn").onclick = exportEnrichedCsv;
 
     $("tabLogbookBtn").onclick = () => {
@@ -2471,14 +2546,19 @@
 
   /* ---------- Bootstrap ---------- */
   function init() {
+    const params = new URLSearchParams(window.location.search);
+    state.demoLock = params.get("demo") === "1" || params.get("demo") === "true";
+
     state.geoCache = D.readJson(D.STORAGE_KEYS.geoCache, {});
     state.classEnabled = localStorage.getItem(D.STORAGE_KEYS.classEnabled) === "true";
-    state.rawRealCsv = localStorage.getItem(D.STORAGE_KEYS.cachedCsv) || "";
-    state.realZaptecSessions = D.loadCachedZaptecSessions();
+    state.rawRealCsv = state.demoLock ? "" : (localStorage.getItem(D.STORAGE_KEYS.cachedCsv) || "");
+    state.realZaptecSessions = state.demoLock ? [] : D.loadCachedZaptecSessions();
 
     const savedSource = localStorage.getItem(D.STORAGE_KEYS.dataSource);
-    const hasToken = Boolean(D.loadToken());
-    if (savedSource === "real" || savedSource === "demo") {
+    const hasToken = !state.demoLock && Boolean(D.loadToken());
+    if (state.demoLock) {
+      state.dataSource = "demo";
+    } else if (savedSource === "real" || savedSource === "demo") {
       state.dataSource = savedSource;
     } else {
       state.dataSource = (state.rawRealCsv || hasToken) ? "real" : "demo";
@@ -2489,7 +2569,7 @@
     $("cfgPath").value = repoCfg.path;
     $("cfgBranch").value = repoCfg.branch;
     $("cfgRememberToken").checked = repoCfg.rememberToken !== false;
-    $("cfgToken").value = D.loadToken();
+    $("cfgToken").value = state.demoLock ? "" : D.loadToken();
 
     if (state.rawRealCsv) setSyncDot("ok");
 

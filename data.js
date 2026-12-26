@@ -242,12 +242,23 @@
     }
   }
 
+  function parseZaptecIsoDate(str) {
+    if (!str) return null;
+    const s = String(str).trim();
+    if (!s) return null;
+    // Zaptec API often emits UTC timestamps without trailing 'Z' -> treat naive ISO as UTC
+    const hasTz = /[Zz]$|[+-]\d{2}:?\d{2}$/.test(s);
+    const normalized = (!hasTz && /^\d{4}-\d{2}-\d{2}T/.test(s)) ? `${s}Z` : s;
+    const d = new Date(normalized);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
   function loadCachedZaptecSessions() {
     const raw = readJson(STORAGE_KEYS.zaptecCache, []);
     if (!Array.isArray(raw)) return [];
     return raw.map((s) => Object.assign({}, s, {
-      startDt: s.start ? new Date(s.start) : null,
-      endDt: s.end ? new Date(s.end) : null
+      startDt: parseZaptecIsoDate(s.start),
+      endDt: parseZaptecIsoDate(s.end || s.start)
     })).filter((s) => s.startDt && !Number.isNaN(s.startDt.getTime()));
   }
 
@@ -1126,8 +1137,8 @@
         charger: s.charger || s.deviceName || "Zaptec",
         start: s.start,
         end: s.end || s.start,
-        startDt: s.start ? new Date(s.start) : null,
-        endDt: s.end ? new Date(s.end) : (s.start ? new Date(s.start) : null),
+        startDt: parseZaptecIsoDate(s.start),
+        endDt: parseZaptecIsoDate(s.end || s.start),
         durationMin: s.charge_h_calc ? Math.round(Number(s.charge_h_calc) * 60) : (s.duration_h ? Math.round(Number(s.duration_h) * 60) : null),
         energyKwh: Number(s.energy_kwh) || 0,
         costChf: s.cost_chf !== null && s.cost_chf !== undefined ? Number(s.cost_chf) : null,
@@ -1155,13 +1166,14 @@
     const manualMap = manualChargesMap && typeof manualChargesMap === "object" ? manualChargesMap : {};
     const tripById = new Map(sortedTrips.map((t) => [t.id, t]));
     const usedSessionIds = new Set();
-    const PAD_MS = 45 * 60 * 1000;
+    const END_PAD_MS = 60 * 60 * 1000;
 
     return chargingEvents.map((ev) => {
       const prevTrip = tripById.get(ev.afterTripId);
       const nextTrip = tripById.get(ev.beforeTripId);
-      const winStart = prevTrip ? prevTrip.endDt.getTime() - PAD_MS : 0;
-      const winEnd = nextTrip ? nextTrip.startDt.getTime() + PAD_MS : Infinity;
+      // Lower bound = prevTrip.startDt so delayed HA ignition-off endDt (e.g. 50 min late) never misses a charge
+      const winStart = prevTrip ? prevTrip.startDt.getTime() : 0;
+      const winEnd = nextTrip ? nextTrip.startDt.getTime() + END_PAD_MS : Infinity;
 
       const matched = sessions.filter((s) => {
         if (usedSessionIds.has(s.id)) return false;

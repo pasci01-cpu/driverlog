@@ -29,43 +29,20 @@
               <path d="M13.3 5.2 7.8 13h4l-1.1 5.8 5.5-7.8h-4l1.1-5.8Z" fill="#00adef" />
             </svg>
           </div>
-          <div>
-            <div class="brand-title-row">
-              <h1 class="brand-title">DriversLog</h1>
-              <span class="model-badge">GLC 400 4MATIC EQ</span>
-            </div>
-            <div id="headerSubline" class="brand-subline tabular">Initialisiere Fahrtenbuch…</div>
+          <div class="brand-title-row">
+            <h1 class="brand-title">DriversLog</h1>
+            <span class="model-badge">GLC 400 4MATIC EQ</span>
           </div>
         </div>
 
         <div class="header-actions">
-          <button id="toggleClassBtn" class="toggle-pill" type="button" aria-pressed="false" title="Optionale Fahrtenklassifizierung ein- oder ausblenden">
-            <span>Klassifizierung</span>
-            <span class="switch-track"><span class="switch-thumb"></span></span>
-          </button>
-
-          <div class="segmented" role="group" aria-label="Datenquelle">
-            <button id="srcRealBtn" type="button" data-source="real">Echte Daten</button>
-            <button id="srcDemoBtn" type="button" data-source="demo">Demo 2026</button>
-          </div>
-
-          <button id="haSyncBtn" class="btn btn-soft" type="button">
-            <span id="syncDot" class="sync-dot"></span>
-            <span>HA Sync</span>
-          </button>
-
-          <button id="zaptecHeaderPill" class="zaptec-status-pill" type="button" title="Zaptec-Verbindungsstatus (klicken für Einstellungen)">
-            <span id="zaptecHeaderDot" class="sync-dot"></span>
-            <span id="zaptecHeaderLabel">Zaptec aus</span>
-          </button>
-
-          <button id="exportCsvBtn" class="btn" type="button" title="Fahrtenbuch als CSV exportieren">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
+          <button id="setupBtn" class="setup-trigger-btn" type="button" aria-label="Setup &amp; Einstellungen öffnen" title="Setup &amp; Einstellungen">
+            <span id="globalSyncDot" class="sync-dot"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
             </svg>
-            <span>CSV</span>
+            <span class="setup-btn-label">Setup</span>
           </button>
         </div>
       </div>
@@ -248,19 +225,58 @@
     </section>
   </main>
 
-  <!-- HA SYNC & BACKUP MODAL -->
+  <!-- SETUP & SYNC MODAL -->
   <div id="syncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
     <div class="modal-dialog compact">
       <div class="modal-header">
         <div>
-          <h2 id="syncModalTitle" class="modal-title">Home Assistant &amp; GitHub Sync</h2>
-          <div class="modal-subtitle">Read-only CSV-Abruf aus deinem privaten GitHub-Repo</div>
+          <h2 id="syncModalTitle" class="modal-title">Setup &amp; Einstellungen</h2>
+          <div id="setupModalSub" class="modal-subtitle">Ansicht, Datenquelle, HA Sync, Zaptec &amp; Export</div>
         </div>
         <button id="closeSyncModalBtn" class="modal-close" type="button" aria-label="Schliessen">&times;</button>
       </div>
       <div class="modal-body">
+        <!-- Quick Controls -->
         <div class="detail-section">
-          <h3 class="section-title">GitHub Private Repo</h3>
+          <h3 class="section-title">Ansicht &amp; Export</h3>
+          <div class="setup-row">
+            <div>
+              <div style="font-weight:600; color:#fff;">Fahrten-Klassifizierung</div>
+              <div class="kpi-sub">Privat / Arbeitsweg / Geschäftlich einblenden</div>
+            </div>
+            <button id="toggleClassBtn" class="toggle-pill" type="button" aria-pressed="false">
+              <span id="toggleClassLabel">Aus</span>
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </button>
+          </div>
+
+          <div id="setupDataSourceRow" class="setup-row">
+            <div>
+              <div style="font-weight:600; color:#fff;">Datenquelle</div>
+              <div class="kpi-sub">Wechsle zwischen echten Daten &amp; Demo</div>
+            </div>
+            <div class="segmented" role="group" aria-label="Datenquelle">
+              <button id="srcRealBtn" type="button" data-source="real">Echte Daten</button>
+              <button id="srcDemoBtn" type="button" data-source="demo">Demo 2026</button>
+            </div>
+          </div>
+
+          <div id="setupStatusSummary" class="form-actions" style="padding-top:4px;">
+            <span id="setupHaBadge" class="zaptec-status-pill"><span id="syncDot" class="sync-dot"></span><span id="setupHaLabel">HA: bereit</span></span>
+            <span id="setupZaptecBadge" class="zaptec-status-pill"><span id="zaptecHeaderDot" class="sync-dot"></span><span id="zaptecHeaderLabel">Zaptec aus</span></span>
+            <button id="exportCsvBtn" class="btn btn-sm" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>CSV Export</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="setupHaSection" class="detail-section">
+          <h3 class="section-title">Home Assistant &amp; GitHub Sync</h3>
           <div class="form-grid">
             <div class="field">
               <label for="cfgRepo">Repository (owner/repo)</label>
@@ -292,7 +308,7 @@
           <div id="syncModalStatus" class="kpi-sub">Bereit.</div>
         </div>
 
-        <div class="detail-section">
+        <div id="setupZaptecSection" class="detail-section">
           <h3 class="section-title">Zaptec Ladekosten (optional)</h3>
           <div class="kpi-sub">Lädt verschlüsselte Sitzungen &amp; Stromkosten aus <code>zaptec-laden/data.enc.json</code>. Tipp: Wenn im privaten Repo eine <code>driverslog-config.json</code> mit <code>zaptecPassword</code> liegt, erfolgt der Abruf automatisch ohne zweites Passwort.</div>
           <div class="form-grid">
@@ -320,7 +336,7 @@
           <div id="zaptecSyncStatus" class="kpi-sub">Noch keine Zaptec-Daten geladen.</div>
         </div>
 
-        <div class="detail-section">
+        <div id="setupBackupSection" class="detail-section">
           <h3 class="section-title">Lokale CSV &amp; App-Backup (JSON)</h3>
           <div class="kpi-sub">Die Synology-CSV bleibt unverändert read-only. Klassifizierungen, Notizen, GPS-Aliase und Leasing-Daten liegen lokal im Browser und lassen sich als JSON sichern.</div>
           <div class="form-actions">

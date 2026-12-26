@@ -1,4 +1,4 @@
-const CACHE_NAME = "driverslog-v5";
+const CACHE_NAME = "driverslog-v6";
 const ASSETS = [
   "./",
   "./index.html",
