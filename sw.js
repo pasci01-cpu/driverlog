@@ -1,4 +1,4 @@
-const CACHE_NAME = "driverslog-v7";
+const CACHE_NAME = "driverslog-v8";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,7 +6,8 @@ const ASSETS = [
   "./app.js",
   "./data.js",
   "./manifest.webmanifest",
-  "./icons/icon.svg",
+  "./icons/icon-header.png",
+  "./icons/icon-180.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];
@@ -32,7 +33,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for app shell so GitHub Pages deploys apply immediately
   event.respondWith(
     fetch(event.request)
       .then((response) => {

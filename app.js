@@ -415,21 +415,27 @@
     $("srcRealBtn").classList.toggle("active", !isDemo());
     $("srcDemoBtn").classList.toggle("active", isDemo());
 
-    $("tabLogbookBtn").classList.toggle("active", state.activeTab === "logbook");
-    $("tabStatsBtn").classList.toggle("active", state.activeTab === "stats");
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === state.activeTab);
+    });
     $("tabLogbook").classList.toggle("hidden", state.activeTab !== "logbook");
     $("tabStats").classList.toggle("hidden", state.activeTab !== "stats");
+    $("tabLeasing").classList.toggle("hidden", state.activeTab !== "leasing");
 
     // Demo banners (hide "Zu Echte Daten" & customize copy when locked in pure Demo build)
     $("demoBannerLogbook").classList.toggle("hidden", !isDemo());
     $("demoBannerStats").classList.toggle("hidden", !isDemo());
+    $("demoBannerLeasing").classList.toggle("hidden", !isDemo());
     $("switchRealFromDemo1").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo2").classList.toggle("hidden", state.demoLock);
+    $("switchRealFromDemo3").classList.toggle("hidden", state.demoLock);
     if (state.demoLock) {
       const b1 = $("demoBannerLogbook").querySelector("span");
       if (b1) b1.innerHTML = "<strong>DriversLog Demo</strong> — interaktive Vorschau mit fiktiven Schweizer Beispieldaten.";
       const b2 = $("demoBannerStats").querySelector("span");
-      if (b2) b2.innerHTML = "<strong>DriversLog Demo (Statistiken &amp; Leasing)</strong> — fiktiver Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr).";
+      if (b2) b2.innerHTML = "<strong>DriversLog Demo (Statistiken)</strong> — fiktive Schweizer Auswertungen &amp; Demo-Kategorien.";
+      const b3 = $("demoBannerLeasing").querySelector("span");
+      if (b3) b3.innerHTML = "<strong>DriversLog Demo (Leasing)</strong> — fiktiver Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr).";
     }
 
     // Hide private sync sections completely in pure ?demo=1 showcase mode
@@ -2294,6 +2300,8 @@
     renderTimeline(filtered);
     if (state.activeTab === "stats") {
       renderStatsTab();
+    } else if (state.activeTab === "leasing") {
+      renderLeasingTracker();
     }
   }
 
@@ -2311,6 +2319,7 @@
     $("srcDemoBtn").onclick = () => switchDataSource("demo");
     $("switchRealFromDemo1").onclick = () => switchDataSource("real");
     $("switchRealFromDemo2").onclick = () => switchDataSource("real");
+    $("switchRealFromDemo3").onclick = () => switchDataSource("real");
     $("setupBtn").onclick = openSyncModal;
     $("cfgVehicleBadge").oninput = (e) => {
       state.vehicleBadge = e.target.value.trim();
@@ -2319,14 +2328,13 @@
     };
     $("exportCsvBtn").onclick = exportEnrichedCsv;
 
-    $("tabLogbookBtn").onclick = () => {
-      state.activeTab = "logbook";
-      renderAll();
-    };
-    $("tabStatsBtn").onclick = () => {
-      state.activeTab = "stats";
-      renderAll();
-    };
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        state.activeTab = btn.dataset.tab;
+        window.scrollTo({ top: 0, behavior: "instant" });
+        renderAll();
+      };
+    });
 
     // Hierarchy pills (Alle, Tage, Wochen, Monate, Jahre)
     $("hierarchyPills").addEventListener("click", (e) => {

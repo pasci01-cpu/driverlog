@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="DriversLog" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -24,16 +24,13 @@
       <div class="header-top">
         <div class="brand-wrap">
           <div class="brand-logo" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9.5" stroke="#1e293b" stroke-width="1.8" />
-              <path d="M13.3 5.2 7.8 13h4l-1.1 5.8 5.5-7.8h-4l1.1-5.8Z" fill="#00adef" />
-            </svg>
+            <img src="./icons/icon-header.png" alt="" />
           </div>
           <h1 class="brand-title">DriversLog</h1>
         </div>
 
         <div class="header-center">
-          <span id="vehicleBadge" class="model-badge">GLC 400 4MATIC EQ</span>
+          <span id="vehicleBadge" class="vehicle-plaque">GLC 400 4MATIC EQ</span>
         </div>
 
         <div class="header-actions">
@@ -49,8 +46,18 @@
       </div>
 
       <nav class="nav-tabs" aria-label="Hauptnavigation">
-        <button id="tabLogbookBtn" class="nav-tab active" type="button" data-tab="logbook">Fahrtenbuch</button>
-        <button id="tabStatsBtn" class="nav-tab" type="button" data-tab="stats">Statistiken &amp; Leasing</button>
+        <button class="nav-tab active" type="button" data-tab="logbook">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Fahrtenbuch</span>
+        </button>
+        <button class="nav-tab" type="button" data-tab="stats">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Statistiken</span>
+        </button>
+        <button class="nav-tab" type="button" data-tab="leasing">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+          <span>Leasing</span>
+        </button>
       </nav>
     </div>
   </header>
@@ -125,54 +132,11 @@
       <div id="timelineContainer" class="timeline-list"></div>
     </section>
 
-    <!-- TAB 2: STATISTIKEN & LEASING -->
+    <!-- TAB 2: STATISTIKEN -->
     <section id="tabStats" class="hidden" style="display:grid; gap:16px;">
       <div id="demoBannerStats" class="demo-pill-banner hidden">
-        <span><strong>Demo-Modus (Statistiken &amp; Leasing)</strong> — zeigt fiktiven Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr) &amp; Demo-Kategorien.</span>
+        <span><strong>Demo-Modus (Statistiken)</strong> — zeigt fiktive Schweizer Auswertungen &amp; Demo-Kategorien.</span>
         <button id="switchRealFromDemo2" class="btn btn-sm" type="button">Zu Echte Daten</button>
-      </div>
-
-      <div class="leasing-card">
-        <div class="toolbar">
-          <div>
-            <h2 style="margin:0; font-size:16px; color:#fff;">Leasing-Kontingent</h2>
-            <div id="leasingHeadline" class="kpi-sub" style="margin-top:2px;">–</div>
-          </div>
-          <button id="toggleLeasingEditBtn" class="btn btn-sm" type="button">Vertragsdaten anpassen</button>
-        </div>
-
-        <div id="leasingEditForm" class="form-grid hidden" style="padding:12px; background:var(--surface); border-radius:var(--radius-sm); border:1px solid var(--border);">
-          <div class="field">
-            <label for="leaseStartDate">Vertragsbeginn</label>
-            <input id="leaseStartDate" class="input" type="date" />
-          </div>
-          <div class="field">
-            <label for="leaseStartKm">Start-Kilometerstand (km)</label>
-            <input id="leaseStartKm" class="input tabular" type="number" min="0" step="1" />
-          </div>
-          <div class="field">
-            <label for="leaseAnnualKm">Jahreskontingent (km/Jahr)</label>
-            <input id="leaseAnnualKm" class="input tabular" type="number" min="1000" step="500" />
-          </div>
-          <div class="field">
-            <label for="leaseMonths">Laufzeit (Monate)</label>
-            <input id="leaseMonths" class="input tabular" type="number" min="6" max="84" step="1" />
-          </div>
-          <div class="form-actions" style="grid-column: 1 / -1;">
-            <button id="saveLeasingBtn" class="btn btn-accent btn-sm" type="button">Speichern</button>
-            <button id="resetLeasingBtn" class="btn btn-sm" type="button">Standard (05.06.2026 · 18'000 km/J)</button>
-          </div>
-        </div>
-
-        <div class="detail-grid" id="leasingKpis"></div>
-
-        <div class="leasing-progress-wrap">
-          <div class="leasing-bar-track">
-            <div id="leasingBarFill" class="leasing-bar-fill" style="width:0%"></div>
-            <div id="leasingSollMarker" class="leasing-soll-marker" style="left:0%" title="Pro-rata Soll-Stand"></div>
-          </div>
-          <div id="leasingBarLabels" class="leasing-bar-labels tabular"></div>
-        </div>
       </div>
 
       <div class="toolbar">
@@ -221,6 +185,57 @@
           <div id="topDestinations" class="top-dest-list"></div>
           <h3 class="section-title" style="margin-top:8px;">Aufteilung nach Kategorie</h3>
           <div id="statsCategoryBreakdown" class="top-dest-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LEASING -->
+    <section id="tabLeasing" class="hidden" style="display:grid; gap:16px;">
+      <div id="demoBannerLeasing" class="demo-pill-banner hidden">
+        <span><strong>Demo-Modus (Leasing)</strong> — zeigt fiktiven Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr).</span>
+        <button id="switchRealFromDemo3" class="btn btn-sm" type="button">Zu Echte Daten</button>
+      </div>
+
+      <div class="leasing-card">
+        <div class="toolbar">
+          <div>
+            <h2 style="margin:0; font-size:16px; color:#fff;">Leasing-Kontingent</h2>
+            <div id="leasingHeadline" class="kpi-sub" style="margin-top:2px;">–</div>
+          </div>
+          <button id="toggleLeasingEditBtn" class="btn btn-sm" type="button">Vertragsdaten anpassen</button>
+        </div>
+
+        <div id="leasingEditForm" class="form-grid hidden" style="padding:12px; background:var(--surface); border-radius:var(--radius-sm); border:1px solid var(--border);">
+          <div class="field">
+            <label for="leaseStartDate">Vertragsbeginn</label>
+            <input id="leaseStartDate" class="input" type="date" />
+          </div>
+          <div class="field">
+            <label for="leaseStartKm">Start-Kilometerstand (km)</label>
+            <input id="leaseStartKm" class="input tabular" type="number" min="0" step="1" />
+          </div>
+          <div class="field">
+            <label for="leaseAnnualKm">Jahreskontingent (km/Jahr)</label>
+            <input id="leaseAnnualKm" class="input tabular" type="number" min="1000" step="500" />
+          </div>
+          <div class="field">
+            <label for="leaseMonths">Laufzeit (Monate)</label>
+            <input id="leaseMonths" class="input tabular" type="number" min="6" max="84" step="1" />
+          </div>
+          <div class="form-actions" style="grid-column: 1 / -1;">
+            <button id="saveLeasingBtn" class="btn btn-accent btn-sm" type="button">Speichern</button>
+            <button id="resetLeasingBtn" class="btn btn-sm" type="button">Standard (05.06.2026 · 18'000 km/J)</button>
+          </div>
+        </div>
+
+        <div class="detail-grid" id="leasingKpis"></div>
+
+        <div class="leasing-progress-wrap">
+          <div class="leasing-bar-track">
+            <div id="leasingBarFill" class="leasing-bar-fill" style="width:0%"></div>
+            <div id="leasingSollMarker" class="leasing-soll-marker" style="left:0%" title="Pro-rata Soll-Stand"></div>
+          </div>
+          <div id="leasingBarLabels" class="leasing-bar-labels tabular"></div>
         </div>
       </div>
     </section>
@@ -426,6 +441,22 @@
       </div>
     </div>
   </div>
+
+  <!-- NATIVE IPHONE BOTTOM TAB BAR -->
+  <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="Mobile Navigation">
+    <button class="mobile-nav-tab active" type="button" data-tab="logbook">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span>Fahrtenbuch</span>
+    </button>
+    <button class="mobile-nav-tab" type="button" data-tab="stats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      <span>Statistiken</span>
+    </button>
+    <button class="mobile-nav-tab" type="button" data-tab="leasing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+      <span>Leasing</span>
+    </button>
+  </nav>
 
   <!-- FLOATING CATEGORY DROPDOWN MENU -->
   <div id="catMenuPopover" class="cat-menu-popover hidden" role="menu"></div>
