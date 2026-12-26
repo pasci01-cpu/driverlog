@@ -1,15 +1,16 @@
-const CACHE_NAME = "driverslog-v8";
+const CACHE_NAME = "driverslog-v9";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./data.js",
-  "./manifest.webmanifest",
-  "./icons/icon-header.png",
-  "./icons/icon-180.png",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./manifest.webmanifest?v=x540",
+  "./icons/favicon-32.png?v=x540",
+  "./icons/icon-header.png?v=x540",
+  "./icons/icon-180.png?v=x540",
+  "./icons/icon-192.png?v=x540",
+  "./icons/icon-512.png?v=x540"
 ];
 
 self.addEventListener("install", (event) => {
