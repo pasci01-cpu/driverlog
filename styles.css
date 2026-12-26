@@ -109,20 +109,20 @@ body {
   min-width: 0;
 }
 
-.brand-logo {
-  width: 52px;
-  height: 52px;
-  border-radius: 13px;
-  background: #070a0f;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+.brand-logo-hero {
+  width: 108px;
+  height: 78px;
+  border-radius: 14px;
+  background: #06090e;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   overflow: hidden;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  box-shadow: 0 3px 16px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.65);
 }
 
-.brand-logo img {
+.brand-logo-hero img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1833,21 +1833,21 @@ body {
   }
 
   .header-inner {
-    padding: 8px 12px 8px;
-  }
-  .brand-logo {
-    width: 44px;
-    height: 44px;
-    border-radius: 11px;
+    padding: 8px 10px 8px;
   }
   .header-top {
     grid-template-columns: auto 1fr auto;
     gap: 8px;
   }
+  .brand-logo-hero {
+    width: 92px;
+    height: 66px;
+    border-radius: 12px;
+  }
   .vehicle-plaque {
-    font-size: 13px;
-    padding: 5px 13px;
-    letter-spacing: 0.04em;
+    font-size: 11.5px;
+    padding: 5px 10px;
+    letter-spacing: 0.03em;
   }
   .setup-btn-label {
     display: none;
