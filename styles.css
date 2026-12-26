@@ -110,16 +110,18 @@ body {
 }
 
 .brand-logo-hero {
-  width: 108px;
-  height: 78px;
-  border-radius: 14px;
-  background: #06090e;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  width: 172px;
+  height: 118px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   overflow: hidden;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.65);
+  mix-blend-mode: lighten;
+  -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 66%, transparent 100%);
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 66%, transparent 100%);
 }
 
 .brand-logo-hero img {
@@ -1840,9 +1842,8 @@ body {
     gap: 8px;
   }
   .brand-logo-hero {
-    width: 92px;
-    height: 66px;
-    border-radius: 12px;
+    width: 104px;
+    height: 72px;
   }
   .vehicle-plaque {
     font-size: 11.5px;
