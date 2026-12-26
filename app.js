@@ -431,11 +431,11 @@
     $("switchRealFromDemo3").classList.toggle("hidden", state.demoLock);
     if (state.demoLock) {
       const b1 = $("demoBannerLogbook").querySelector("span");
-      if (b1) b1.innerHTML = "<strong>DriversLog Demo</strong> — interaktive Vorschau mit fiktiven Schweizer Beispieldaten.";
+      if (b1) b1.innerHTML = "<strong>Fahrtenbuch Demo</strong> — interaktive Vorschau mit fiktiven Schweizer Beispieldaten.";
       const b2 = $("demoBannerStats").querySelector("span");
-      if (b2) b2.innerHTML = "<strong>DriversLog Demo (Statistiken)</strong> — fiktive Schweizer Auswertungen &amp; Demo-Kategorien.";
+      if (b2) b2.innerHTML = "<strong>Fahrtenbuch Demo (Statistiken)</strong> — fiktive Schweizer Auswertungen &amp; Demo-Kategorien.";
       const b3 = $("demoBannerLeasing").querySelector("span");
-      if (b3) b3.innerHTML = "<strong>DriversLog Demo (Leasing)</strong> — fiktiver Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr).";
+      if (b3) b3.innerHTML = "<strong>Fahrtenbuch Demo (Leasing)</strong> — fiktiver Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr).";
     }
 
     // Hide private sync sections completely in pure ?demo=1 showcase mode
@@ -443,6 +443,7 @@
     $("setupHaSection").classList.toggle("hidden", state.demoLock);
     $("setupZaptecSection").classList.toggle("hidden", state.demoLock);
     $("setupBackupSection").classList.toggle("hidden", state.demoLock);
+    $("setupStatusSummary").classList.toggle("hidden", state.demoLock);
     $("setupHaBadge").classList.toggle("hidden", state.demoLock);
     $("setupZaptecBadge").classList.toggle("hidden", state.demoLock);
 
@@ -1799,25 +1800,53 @@
         `).join("");
 
     const catTotals = { geschaeftlich: 0, arbeitsweg: 0, privat: 0, offen: 0 };
+    const catCounts = { geschaeftlich: 0, arbeitsweg: 0, privat: 0, offen: 0 };
     let totalPeriodKm = 0;
     for (const t of periodTrips) {
       const cat = getTripMeta(t.id).category;
       catTotals[cat] = (catTotals[cat] || 0) + (t.distKm || 0);
+      catCounts[cat] = (catCounts[cat] || 0) + 1;
       totalPeriodKm += t.distKm || 0;
     }
+
+    const allCsvBtn = $("statsExportAllCsvBtn");
+    const allXlsxBtn = $("statsExportAllXlsxBtn");
+    if (allCsvBtn) allCsvBtn.disabled = periodTrips.length === 0;
+    if (allXlsxBtn) allXlsxBtn.disabled = periodTrips.length === 0;
+
     $("statsCategoryBreakdown").innerHTML = CATEGORIES.map((c) => {
       const km = catTotals[c.key] || 0;
+      const count = catCounts[c.key] || 0;
       const pct = totalPeriodKm > 0 ? (km / totalPeriodKm) * 100 : 0;
       return `
-        <div class="top-dest-row">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="cat-dot" style="background:${c.color}"></span>
-            <span>${c.label}</span>
+        <div class="top-dest-row cat-breakdown-row">
+          <div class="cat-breakdown-main">
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              <span class="cat-dot" style="background:${c.color}"></span>
+              <span style="font-weight:500;">${c.label}</span>
+              <span class="kpi-sub tabular">(${count})</span>
+            </div>
+            <span class="tabular nowrap" style="font-size:12.5px;"><strong>${D.formatSwissDecimal(km, 1)} km</strong> <span style="color:var(--text-muted);">(${pct.toFixed(1)}%)</span></span>
           </div>
-          <span class="tabular nowrap" style="font-size:12.5px;"><strong>${D.formatSwissDecimal(km, 1)} km</strong> <span style="color:var(--text-muted);">(${pct.toFixed(1)}%)</span></span>
+          <div class="cat-export-btns">
+            <button class="mini-export-btn" type="button" data-export-cat="${c.key}" data-export-fmt="csv" ${count === 0 ? "disabled" : ""} title="${c.label} als CSV exportieren">CSV</button>
+            <button class="mini-export-btn accent" type="button" data-export-cat="${c.key}" data-export-fmt="xlsx" ${count === 0 ? "disabled" : ""} title="${c.label} als Excel (.xlsx) exportieren">Excel</button>
+          </div>
         </div>
       `;
     }).join("");
+  }
+
+  function getStatsPeriodTripsAndSlug() {
+    if (state.statsPeriod === "all") {
+      return { trips: state.trips, slug: null };
+    }
+    if (state.statsPeriod.startsWith("year:")) {
+      const y = state.statsPeriod.slice(5);
+      return { trips: state.trips.filter((t) => getTripYearKey(t) === y), slug: y };
+    }
+    const m = state.statsPeriod.slice(6);
+    return { trips: state.trips.filter((t) => getTripMonthKey(t) === m), slug: m };
   }
 
   /* ---------- Period Comparison (Weeks / Months / Years) ---------- */
@@ -2119,8 +2148,25 @@
       $("syncModalStatus").textContent = "Noch kein GitHub Sync durchgeführt.";
     }
 
+    refreshExportCategorySelect();
     renderAliasList();
     $("syncModal").classList.remove("hidden");
+  }
+
+  function refreshExportCategorySelect() {
+    const sel = $("exportCategorySelect");
+    if (!sel) return;
+    const prev = sel.value || "all";
+    const counts = { all: state.trips.length, geschaeftlich: 0, arbeitsweg: 0, privat: 0, offen: 0 };
+    for (const t of state.trips) {
+      const cat = getTripMeta(t.id).category;
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    sel.innerHTML = [
+      `<option value="all">Alle Fahrten (${counts.all})</option>`,
+      ...CATEGORIES.map((c) => `<option value="${c.key}">${c.label} (${counts[c.key] || 0})</option>`)
+    ].join("");
+    sel.value = prev;
   }
 
   function closeSyncModal() {
@@ -2154,44 +2200,360 @@
     });
   }
 
-  /* ---------- Export CSV & JSON Backup ---------- */
-  function exportEnrichedCsv() {
-    const trips = getFilteredTrips();
-    if (trips.length === 0) {
-      showBanner("Keine Fahrten zum Exportieren vorhanden.", "error");
-      return;
-    }
-    const headers = [
-      "Fahrt", "Startzeit", "Endzeit", "Dauer_Min", "Startort", "Zielort",
-      "Start_km", "End_km", "Distanz_km", "SoC_Start_%", "SoC_Ende_%",
-      "Verbrauch_kWh_100km", "Bordcomputer_kWh_100km", "Energie_kWh",
-      "Reichweite_Start_km", "Reichweite_Ende_km", "Vorklimatisierung",
-      "Aussen_Start_C", "Wetter", "Kategorie", "Geschaeftspartner", "Anlass", "Notiz", "Verkettet"
-    ];
-    const lines = [headers.join(";")];
-    for (const t of trips) {
+  /* ---------- Export CSV, Native Excel (.xlsx) & JSON Backup ---------- */
+  const EXPORT_COLUMNS = [
+    { key: "tripNumber", header: "Fahrt", type: "int", width: 8 },
+    { key: "startStr", header: "Startzeit", type: "str", width: 17 },
+    { key: "endStr", header: "Endzeit", type: "str", width: 17 },
+    { key: "durationMin", header: "Dauer (Min)", type: "int", width: 12 },
+    { key: "startLabel", header: "Startort", type: "str", width: 26 },
+    { key: "endLabel", header: "Zielort", type: "str", width: 26 },
+    { key: "startKm", header: "Start (km)", type: "num", width: 12 },
+    { key: "endKm", header: "Ende (km)", type: "num", width: 12 },
+    { key: "distKm", header: "Distanz (km)", type: "num", width: 13 },
+    { key: "socStart", header: "SoC Start (%)", type: "int", width: 13 },
+    { key: "socEnd", header: "SoC Ende (%)", type: "int", width: 13 },
+    { key: "displayCons", header: "Verbrauch (kWh/100km)", type: "num", width: 20 },
+    { key: "consBoardStart", header: "Bordcomputer (kWh/100km)", type: "num", width: 22 },
+    { key: "effectiveEnergyKwh", header: "Energie (kWh)", type: "num", width: 14 },
+    { key: "rangeStart", header: "Reichweite Start (km)", type: "int", width: 19 },
+    { key: "rangeEnd", header: "Reichweite Ende (km)", type: "int", width: 19 },
+    { key: "precond", header: "Vorklimatisierung", type: "str", width: 18 },
+    { key: "ambientTempStart", header: "Aussen Start (°C)", type: "num", width: 16 },
+    { key: "weather", header: "Wetter", type: "str", width: 16 },
+    { key: "category", header: "Kategorie", type: "str", width: 15 },
+    { key: "partner", header: "Geschäftspartner", type: "str", width: 22 },
+    { key: "cause", header: "Anlass", type: "str", width: 22 },
+    { key: "note", header: "Notiz", type: "str", width: 28 },
+    { key: "chained", header: "Verkettet", type: "str", width: 11 }
+  ];
+
+  function buildExportRows(trips) {
+    return trips.map((t) => {
       const places = resolveTripPlaces(t);
       const m = getTripMeta(t.id);
-      const cells = [
-        t.tripNumber, t.startStr, t.endStr, t.durationMin ?? "",
-        places.startLabel, places.endLabel, t.startKm ?? "", t.endKm ?? "", t.distKm ?? "",
-        t.socStart ?? "", t.socEnd ?? "", t.displayCons ?? "", t.consBoardStart ?? "",
-        t.effectiveEnergyKwh ?? "", t.rangeStart ?? "", t.rangeEnd ?? "",
-        t.precond.label, t.ambientTempStart ?? "", D.describeWeather(t.weatherRaw, null).label,
-        getCategoryInfo(m.category).label, m.partner, m.cause,
-        m.note.replace(/[\r\n;]+/g, " "), m.chained ? "Ja" : "Nein"
-      ].map((v) => String(v).replace(/;/g, ","));
-      lines.push(cells.join(";"));
+      return {
+        tripNumber: t.tripNumber,
+        startStr: t.startStr,
+        endStr: t.endStr,
+        durationMin: t.durationMin,
+        startLabel: places.startLabel,
+        endLabel: places.endLabel,
+        startKm: t.startKm,
+        endKm: t.endKm,
+        distKm: t.distKm,
+        socStart: t.socStart,
+        socEnd: t.socEnd,
+        displayCons: t.displayCons,
+        consBoardStart: t.consBoardStart,
+        effectiveEnergyKwh: t.effectiveEnergyKwh,
+        rangeStart: t.rangeStart,
+        rangeEnd: t.rangeEnd,
+        precond: t.precond.label,
+        ambientTempStart: t.hasValidCsvTemp ? t.ambientTempStart : null,
+        weather: t.weatherRaw ? D.describeWeather(t.weatherRaw, null).label : "",
+        category: getCategoryInfo(m.category).label,
+        partner: m.partner,
+        cause: m.cause,
+        note: m.note.replace(/[\r\n]+/g, " ").trim(),
+        chained: m.chained ? "Ja" : "Nein"
+      };
+    });
+  }
+
+  function xmlEsc(str) {
+    return String(str ?? "")
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  function colIdxToLetters(idx) {
+    let n = idx + 1;
+    let out = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  const CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function crc32Bytes(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function buildZipStoreBlob(files, mimeType) {
+    const enc = new TextEncoder();
+    const localChunks = [];
+    const centralChunks = [];
+    let offset = 0;
+
+    for (const f of files) {
+      const nameBytes = enc.encode(f.name);
+      const dataBytes = enc.encode(f.content);
+      const crc = crc32Bytes(dataBytes);
+      const len = dataBytes.length;
+
+      const local = new Uint8Array(30 + nameBytes.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, len, true);
+      lv.setUint32(22, len, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+
+      localChunks.push(local, dataBytes);
+
+      const central = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(central.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, len, true);
+      cv.setUint32(24, len, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      central.set(nameBytes, 46);
+
+      centralChunks.push(central);
+      offset += local.length + dataBytes.length;
     }
 
-    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const centralSize = centralChunks.reduce((acc, b) => acc + b.length, 0);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob([...localChunks, ...centralChunks, eocd], { type: mimeType });
+  }
+
+  function buildXlsxBlob(sheetTitle, columns, rows, summaryStats) {
+    const safeSheet = String(sheetTitle || "Fahrten")
+      .replace(/[\\/?*[\]:]/g, " ")
+      .trim()
+      .slice(0, 31) || "Fahrten";
+    const lastCol = colIdxToLetters(columns.length - 1);
+    const lastDataRow = rows.length + 1;
+
+    const colsXml = `<cols>${columns.map((c, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${c.width || 14}" customWidth="1"/>`).join("")}</cols>`;
+
+    const rowXmls = [];
+    // Header row (style 1)
+    const headerCells = columns.map((c, ci) => `<c r="${colIdxToLetters(ci)}1" t="inlineStr" s="1"><is><t>${xmlEsc(c.header)}</t></is></c>`).join("");
+    rowXmls.push(`<row r="1" ht="22" customHeight="1">${headerCells}</row>`);
+
+    // Data rows
+    rows.forEach((row, ri) => {
+      const rNum = ri + 2;
+      const cells = columns.map((c, ci) => {
+        const ref = `${colIdxToLetters(ci)}${rNum}`;
+        const val = row[c.key];
+        if (val === null || val === undefined || val === "") {
+          return `<c r="${ref}" t="inlineStr"><is><t></t></is></c>`;
+        }
+        if ((c.type === "num" || c.type === "int") && typeof val === "number" && Number.isFinite(val)) {
+          const styleId = c.type === "int" ? 3 : 2;
+          return `<c r="${ref}" t="n" s="${styleId}"><v>${val}</v></c>`;
+        }
+        return `<c r="${ref}" t="inlineStr"><is><t>${xmlEsc(val)}</t></is></c>`;
+      }).join("");
+      rowXmls.push(`<row r="${rNum}">${cells}</row>`);
+    });
+
+    // Summary row (styles 4/5/6)
+    if (summaryStats) {
+      const sRow = rows.length + 2;
+      const sCells = columns.map((c, ci) => {
+        const ref = `${colIdxToLetters(ci)}${sRow}`;
+        if (c.key === "tripNumber") {
+          return `<c r="${ref}" t="inlineStr" s="4"><is><t>Total</t></is></c>`;
+        }
+        if (c.key === "startStr") {
+          return `<c r="${ref}" t="inlineStr" s="4"><is><t>${xmlEsc(`${summaryStats.count} Fahrten`)}</t></is></c>`;
+        }
+        if (c.key === "durationMin") {
+          return `<c r="${ref}" t="n" s="6"><v>${Math.round(summaryStats.totalMin)}</v></c>`;
+        }
+        if (c.key === "distKm") {
+          return `<c r="${ref}" t="n" s="5"><v>${Number(summaryStats.totalKm.toFixed(1))}</v></c>`;
+        }
+        if (c.key === "displayCons" && summaryStats.avgCons !== null) {
+          return `<c r="${ref}" t="n" s="5"><v>${Number(summaryStats.avgCons.toFixed(1))}</v></c>`;
+        }
+        if (c.key === "effectiveEnergyKwh") {
+          return `<c r="${ref}" t="n" s="5"><v>${Number(summaryStats.totalEnergy.toFixed(1))}</v></c>`;
+        }
+        return `<c r="${ref}" t="inlineStr" s="4"><is><t></t></is></c>`;
+      }).join("");
+      rowXmls.push(`<row r="${sRow}" ht="21" customHeight="1">${sCells}</row>`);
+    }
+
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <sheetFormatPr defaultRowHeight="18"/>
+  ${colsXml}
+  <sheetData>${rowXmls.join("")}</sheetData>
+  <autoFilter ref="A1:${lastCol}${lastDataRow}"/>
+</worksheet>`;
+
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="0.0"/>
+  </numFmts>
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left/><right/><top style="thin"><color rgb="FF94A3B8"/></top><bottom style="double"><color rgb="FF64748B"/></bottom><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="7">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1"/>
+    <xf numFmtId="1" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="${xmlEsc(safeSheet)}" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+
+    const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+    return buildZipStoreBlob([
+      { name: "[Content_Types].xml", content: contentTypesXml },
+      { name: "_rels/.rels", content: rootRelsXml },
+      { name: "xl/workbook.xml", content: workbookXml },
+      { name: "xl/_rels/workbook.xml.rels", content: workbookRelsXml },
+      { name: "xl/styles.xml", content: stylesXml },
+      { name: "xl/worksheets/sheet1.xml", content: sheetXml }
+    ], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  }
+
+  function triggerBlobDownload(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `driverslog_export_${D.formatDateIso(new Date())}.csv`;
+    a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
-    showBanner(`CSV-Export gespeichert (${trips.length} Fahrten).`, "success");
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportTrips(format, categoryKey, sourceTrips, periodSlug) {
+    const catKey = categoryKey || "all";
+    const baseTrips = Array.isArray(sourceTrips) ? sourceTrips : state.trips;
+    const trips = catKey === "all"
+      ? baseTrips
+      : baseTrips.filter((t) => getTripMeta(t.id).category === catKey);
+
+    const catLabel = catKey === "all" ? "Alle Fahrten" : getCategoryInfo(catKey).label;
+    if (trips.length === 0) {
+      showBanner(`Keine Fahrten in „${catLabel}“ zum Exportieren vorhanden.`, "error");
+      return;
+    }
+
+    const rows = buildExportRows(trips);
+    const slugCat = catKey === "all" ? "alle" : catKey;
+    const slugDate = periodSlug || D.formatDateIso(new Date());
+
+    if (format === "xlsx") {
+      const stats = calcWeightedStats(trips);
+      const blob = buildXlsxBlob(catLabel, EXPORT_COLUMNS, rows, stats);
+      triggerBlobDownload(blob, `fahrtenbuch_${slugCat}_${slugDate}.xlsx`);
+      showBanner(`Excel-Export „${catLabel}“ gespeichert (${trips.length} Fahrten).`, "success");
+      return;
+    }
+
+    const csvCell = (v) => {
+      if (v === null || v === undefined) return "";
+      const s = String(v).replace(/[\r\n]+/g, " ");
+      if (/[;"]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    };
+    const headerLine = EXPORT_COLUMNS.map((c) => csvCell(c.header)).join(";");
+    const dataLines = rows.map((row) => EXPORT_COLUMNS.map((c) => csvCell(row[c.key])).join(";"));
+    const blob = new Blob(["\uFEFF" + [headerLine, ...dataLines].join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    triggerBlobDownload(blob, `fahrtenbuch_${slugCat}_${slugDate}.csv`);
+    showBanner(`CSV-Export „${catLabel}“ gespeichert (${trips.length} Fahrten).`, "success");
   }
 
   function exportJsonBackup() {
@@ -2326,7 +2688,22 @@
       if (!state.demoLock) D.saveVehicleBadge(state.vehicleBadge);
       renderHeader();
     };
-    $("exportCsvBtn").onclick = exportEnrichedCsv;
+    $("exportCsvBtn").onclick = () => exportTrips("csv", $("exportCategorySelect").value, state.trips, null);
+    $("exportXlsxBtn").onclick = () => exportTrips("xlsx", $("exportCategorySelect").value, state.trips, null);
+    $("statsExportAllCsvBtn").onclick = () => {
+      const { trips, slug } = getStatsPeriodTripsAndSlug();
+      exportTrips("csv", "all", trips, slug);
+    };
+    $("statsExportAllXlsxBtn").onclick = () => {
+      const { trips, slug } = getStatsPeriodTripsAndSlug();
+      exportTrips("xlsx", "all", trips, slug);
+    };
+    $("statsCategoryBreakdown").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-export-cat][data-export-fmt]");
+      if (!btn || btn.disabled) return;
+      const { trips, slug } = getStatsPeriodTripsAndSlug();
+      exportTrips(btn.dataset.exportFmt, btn.dataset.exportCat, trips, slug);
+    });
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.onclick = () => {
@@ -2588,7 +2965,10 @@
 
     state.geoCache = D.readJson(D.STORAGE_KEYS.geoCache, {});
     state.vehicleBadge = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : D.loadVehicleBadge();
-    state.classEnabled = localStorage.getItem(D.STORAGE_KEYS.classEnabled) === "true";
+    const savedClass = localStorage.getItem(D.STORAGE_KEYS.classEnabled);
+    state.classEnabled = state.demoLock
+      ? (savedClass === null ? true : savedClass === "true")
+      : savedClass === "true";
     state.rawRealCsv = state.demoLock ? "" : (localStorage.getItem(D.STORAGE_KEYS.cachedCsv) || "");
     state.realZaptecSessions = state.demoLock ? [] : D.loadCachedZaptecSessions();
 
