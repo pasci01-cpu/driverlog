@@ -3,7 +3,6 @@
 Ein schlankes, komplett client-seitiges **EV-Fahrtenbuch & Leasing-Dashboard** (Desktop & Mobile), das Fahrten automatisch aus **Home Assistant** (`mbapi2020`) über ein privates GitHub-Repository einliest und um Karten, Höhenprofile, standortgenaues GPS-Wetter, Kategorie-Exporte (`CSV` / `Excel .xlsx`) sowie optionale **Zaptec-Ladekosten** ergänzt.
 
 - **Interaktive Live-Demo (fiktive Daten):** https://pasci01-cpu.github.io/driverlog-demo/
-- **Produktive Web-App:** https://pasci01-cpu.github.io/driverlog/
 
 ---
 
@@ -26,7 +25,7 @@ flowchart LR
 
 ## Eigenes Fahrzeug einrichten (Schritt für Schritt)
 
-Du kannst die App entweder **direkt über die gehostete URL** nutzen (alle Zugangsdaten und Fahrten bleiben ausschliesslich lokal in deinem Browser) **oder** dieses Repository forken und über dein eigenes GitHub Pages hosten.
+Forke dieses Repository auf deinen eigenen GitHub-Account und aktiviere unter **Settings → Pages** das Hosting über GitHub Actions — danach läuft deine eigene Fahrtenbuch-App kostenlos unter `https://DEIN_USER.github.io/driverlog/`.
 
 ### Schritt 1: Home Assistant & `mbapi2020` einrichten
 
@@ -97,7 +96,7 @@ Du kannst die App entweder **direkt über die gehostete URL** nutzen (alle Zugan
 
 ### Schritt 3: Fahrtenbuch-App verbinden
 
-1. Öffne die App (entweder https://pasci01-cpu.github.io/driverlog/ oder deinen eigenen Fork).
+1. Öffne deine eigene gehostete App-URL (`https://DEIN_USER.github.io/driverlog/`).
 2. Öffne **⚙ Setup**:
    - Trage unter **Home Assistant & GitHub Sync** dein privates Repository (`DEIN_USER/fahrtenbuch-data`), den Pfad (`fahrtenbuch.csv`), Branch (`main`) und dein **Lese-Token** ein.
    - Klicke auf **Jetzt synchronisieren**.
