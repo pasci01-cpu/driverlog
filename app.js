@@ -33,6 +33,7 @@
     zaptecSessions: [],
     realZaptecSessions: [],
     manualCharges: {},
+    vehicleBadge: D.DEFAULT_VEHICLE_BADGE,
     activeChargeEditId: null,
     compareMode: "months", // "weeks" | "months" | "years"
     compareKeyA: "",
@@ -348,6 +349,10 @@
       let zapSourceNote = "";
       if (privRes && privRes.ok && privRes.config) {
         const privCfg = privRes.config;
+        if (typeof privCfg.vehicleBadge === "string") {
+          state.vehicleBadge = privCfg.vehicleBadge.trim();
+          D.saveVehicleBadge(state.vehicleBadge);
+        }
         if (privCfg.zaptecUrl) zapUrl = String(privCfg.zaptecUrl).trim();
         if (privCfg.zaptecPassword) {
           zapPwd = String(privCfg.zaptecPassword).trim();
@@ -394,6 +399,13 @@
 
   /* ---------- Render Header, Setup Status & Banners ---------- */
   function renderHeader() {
+    const badgeEl = $("vehicleBadge");
+    if (badgeEl) {
+      const txt = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : state.vehicleBadge;
+      badgeEl.textContent = txt;
+      badgeEl.classList.toggle("hidden", !txt);
+    }
+
     const toggleBtn = $("toggleClassBtn");
     toggleBtn.classList.toggle("active", state.classEnabled);
     toggleBtn.setAttribute("aria-pressed", String(state.classEnabled));
@@ -408,11 +420,17 @@
     $("tabLogbook").classList.toggle("hidden", state.activeTab !== "logbook");
     $("tabStats").classList.toggle("hidden", state.activeTab !== "stats");
 
-    // Demo banners (hide "Zu Echte Daten" when locked via ?demo=1)
+    // Demo banners (hide "Zu Echte Daten" & customize copy when locked in pure Demo build)
     $("demoBannerLogbook").classList.toggle("hidden", !isDemo());
     $("demoBannerStats").classList.toggle("hidden", !isDemo());
     $("switchRealFromDemo1").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo2").classList.toggle("hidden", state.demoLock);
+    if (state.demoLock) {
+      const b1 = $("demoBannerLogbook").querySelector("span");
+      if (b1) b1.innerHTML = "<strong>DriversLog Demo</strong> — interaktive Vorschau mit fiktiven Schweizer Beispieldaten.";
+      const b2 = $("demoBannerStats").querySelector("span");
+      if (b2) b2.innerHTML = "<strong>DriversLog Demo (Statistiken &amp; Leasing)</strong> — fiktiver Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr).";
+    }
 
     // Hide private sync sections completely in pure ?demo=1 showcase mode
     $("setupDataSourceRow").classList.toggle("hidden", state.demoLock);
@@ -2080,6 +2098,7 @@
     $("cfgToken").value = D.loadToken();
 
     const zCfg = D.loadZaptecCfg();
+    $("cfgVehicleBadge").value = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : state.vehicleBadge;
     $("cfgZaptecUrl").value = zCfg.url;
     $("cfgZaptecUserFilter").value = zCfg.userFilter || "";
     $("cfgRememberZaptecPwd").checked = zCfg.rememberPassword !== false;
@@ -2173,6 +2192,7 @@
     const payload = {
       version: 3,
       exportedAt: new Date().toISOString(),
+      vehicleBadge: D.loadVehicleBadge(),
       tripMeta: D.loadTripMetaMap(false),
       manualCharges: D.loadManualCharges(false),
       customAliases: D.loadCustomAliases(false),
@@ -2193,6 +2213,10 @@
     reader.onload = () => {
       try {
         const data = JSON.parse(String(reader.result || "{}"));
+        if (typeof data.vehicleBadge === "string") {
+          state.vehicleBadge = data.vehicleBadge.trim();
+          D.saveVehicleBadge(state.vehicleBadge);
+        }
         if (data.tripMeta && typeof data.tripMeta === "object") {
           const merged = Object.assign({}, D.loadTripMetaMap(false), data.tripMeta);
           D.saveTripMetaMap(merged, false);
@@ -2288,6 +2312,11 @@
     $("switchRealFromDemo1").onclick = () => switchDataSource("real");
     $("switchRealFromDemo2").onclick = () => switchDataSource("real");
     $("setupBtn").onclick = openSyncModal;
+    $("cfgVehicleBadge").oninput = (e) => {
+      state.vehicleBadge = e.target.value.trim();
+      if (!state.demoLock) D.saveVehicleBadge(state.vehicleBadge);
+      renderHeader();
+    };
     $("exportCsvBtn").onclick = exportEnrichedCsv;
 
     $("tabLogbookBtn").onclick = () => {
@@ -2547,9 +2576,10 @@
   /* ---------- Bootstrap ---------- */
   function init() {
     const params = new URLSearchParams(window.location.search);
-    state.demoLock = params.get("demo") === "1" || params.get("demo") === "true";
+    state.demoLock = Boolean(window.DRIVERSLOG_FORCE_DEMO) || params.get("demo") === "1" || params.get("demo") === "true";
 
     state.geoCache = D.readJson(D.STORAGE_KEYS.geoCache, {});
+    state.vehicleBadge = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : D.loadVehicleBadge();
     state.classEnabled = localStorage.getItem(D.STORAGE_KEYS.classEnabled) === "true";
     state.rawRealCsv = state.demoLock ? "" : (localStorage.getItem(D.STORAGE_KEYS.cachedCsv) || "");
     state.realZaptecSessions = state.demoLock ? [] : D.loadCachedZaptecSessions();

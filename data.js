@@ -28,8 +28,11 @@
     zaptecCache: "driverslog_zaptec_cache_v1",
     zaptecMeta: "driverslog_zaptec_meta_v1",
     manualCharges: "driverslog_manual_charges_v1",
-    demoManualCharges: "driverslog_demo_manual_charges_v1"
+    demoManualCharges: "driverslog_demo_manual_charges_v1",
+    vehicleBadge: "driverslog_vehicle_badge_v1"
   };
+
+  const DEFAULT_VEHICLE_BADGE = "GLC 400 4MATIC EQ";
 
   const DEFAULT_ZAPTEC_CFG = {
     url: "https://pasci01-cpu.github.io/zaptec-laden/data.enc.json",
@@ -291,6 +294,23 @@
 
   function saveManualCharges(map, isDemo) {
     writeJson(isDemo ? STORAGE_KEYS.demoManualCharges : STORAGE_KEYS.manualCharges, map);
+  }
+
+  function loadVehicleBadge() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.vehicleBadge);
+      return saved === null ? DEFAULT_VEHICLE_BADGE : saved;
+    } catch {
+      return DEFAULT_VEHICLE_BADGE;
+    }
+  }
+
+  function saveVehicleBadge(text) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.vehicleBadge, String(text ?? "").trim());
+    } catch {
+      // ignore
+    }
   }
 
   function loadCustomAliases(isDemo) {
@@ -1487,6 +1507,7 @@
     STORAGE_KEYS,
     DEFAULT_REPO_CFG,
     DEFAULT_ZAPTEC_CFG,
+    DEFAULT_VEHICLE_BADGE,
     DEFAULT_LEASING_CFG,
     DEMO_LEASING_CFG,
     DEFAULT_ALIASES,
@@ -1510,6 +1531,8 @@
     saveTripMetaMap,
     loadManualCharges,
     saveManualCharges,
+    loadVehicleBadge,
+    saveVehicleBadge,
     loadCustomAliases,
     saveCustomAliases,
     cleanTextValue,

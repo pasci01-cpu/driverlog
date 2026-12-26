@@ -29,10 +29,11 @@
               <path d="M13.3 5.2 7.8 13h4l-1.1 5.8 5.5-7.8h-4l1.1-5.8Z" fill="#00adef" />
             </svg>
           </div>
-          <div class="brand-title-row">
-            <h1 class="brand-title">DriversLog</h1>
-            <span class="model-badge">GLC 400 4MATIC EQ</span>
-          </div>
+          <h1 class="brand-title">DriversLog</h1>
+        </div>
+
+        <div class="header-center">
+          <span id="vehicleBadge" class="model-badge">GLC 400 4MATIC EQ</span>
         </div>
 
         <div class="header-actions">
@@ -239,6 +240,14 @@
         <!-- Quick Controls -->
         <div class="detail-section">
           <h3 class="section-title">Ansicht &amp; Export</h3>
+          <div class="setup-row">
+            <div style="flex:1; min-width:160px;">
+              <div style="font-weight:600; color:#fff;">Fahrzeug-Bezeichnung</div>
+              <div class="kpi-sub">Wird mittig im Header angezeigt (leer = ausblenden)</div>
+            </div>
+            <input id="cfgVehicleBadge" class="input" type="text" maxlength="40" placeholder="GLC 400 4MATIC EQ" style="width:190px; max-width:100%;" />
+          </div>
+
           <div class="setup-row">
             <div>
               <div style="font-weight:600; color:#fff;">Fahrten-Klassifizierung</div>
