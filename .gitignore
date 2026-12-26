@@ -1,0 +1,9 @@
+fahrtenbuch.csv
+*.csv
+.env
+.env.*
+secrets.yaml
+*.bak
+.DS_Store
+.vscode/
+.idea/

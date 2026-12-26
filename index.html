@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DriversLog EV</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#0f172a" />
+  <style>
+    :root { --bg:#0f172a; --panel:#1e293b; --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); padding:16px; }
+    .wrap { max-width:1280px; margin:0 auto; display:grid; gap:16px; }
+    .card { background:var(--panel); border-radius:12px; padding:16px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; }
+    label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+    input, button { border-radius:8px; border:1px solid #334155; padding:10px 12px; font-size:14px; }
+    input { background:#0f172a; color:var(--text); }
+    button { background:var(--accent); color:#0f172a; font-weight:600; border:none; cursor:pointer; }
+    button.secondary { background:#334155; color:var(--text); }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
+    .kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; }
+    .kpi .v { font-size:22px; font-weight:700; margin-top:4px; }
+    .table-wrap { overflow:auto; max-height:65vh; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th, td { padding:7px 9px; border-bottom:1px solid #334155; text-align:left; white-space:nowrap; }
+    th { position:sticky; top:0; background:#0f172a; }
+    .status { font-size:13px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1 style="margin:0 0 12px;">DriversLog EV</h1>
+      <div class="grid">
+        <label>Private Repo (owner/repo)
+          <input id="repo" value="pasci01-cpu/fahrtenbuch-data" />
+        </label>
+        <label>CSV-Pfad im Repo
+          <input id="path" value="fahrtenbuch.csv" />
+        </label>
+        <label>Branch
+          <input id="branch" value="main" />
+        </label>
+        <label>Fine-Grained PAT (nur Session)
+          <input id="token" type="password" placeholder="github_pat_..." autocomplete="off" />
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button id="syncBtn">CSV synchronisieren</button>
+        <button id="clearTokenBtn" class="secondary" type="button">Token löschen</button>
+        <span id="status" class="status">Bereit.</span>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="card kpi"><div class="status">Fahrten</div><div id="kpiTrips" class="v">–</div></div>
+      <div class="card kpi"><div class="status">Distanz (km)</div><div id="kpiKm" class="v">–</div></div>
+      <div class="card kpi"><div class="status">Energie (kWh)</div><div id="kpiKwh" class="v">–</div></div>
+      <div class="card kpi"><div class="status">Ø Verbrauch (kWh/100km)</div><div id="kpiAvg" class="v">–</div></div>
+    </div>
+
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr id="theadRow"></tr></thead>
+          <tbody id="tbodyRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const HEADERS = [
+      "Start", "Ende", "Startort", "Zielort", "Start km", "Ende km", "Distanz km",
+      "Start m", "Ende m", "Δm", "Start SoC", "Ende SoC", "ΔSoC", "Energie kWh",
+      "Verbrauch SoC/100", "Bord Start", "Bord Reset", "Start Reichw.", "Ende Reichw.",
+      "ΔReichw.", "Batt Start °C", "Batt Ende °C", "Vorklima", "Ø Tempo",
+      "Eco Total", "Eco Acc", "Eco Const", "Eco Free", "Eco Bonus",
+      "RD VL", "RD VR", "RD HL", "RD HR", "RD Warnung", "12V Batt",
+      "Aussen Start °C", "Aussen Ende °C", "Wetter"
+    ];
+    const $ = (id) => document.getElementById(id);
+    const cfgKey = "driverslog_repo_cfg_v1";
+
+    function loadCfg() {
+      try {
+        const cfg = JSON.parse(localStorage.getItem(cfgKey) || "{}");
+        if (cfg.repo) $("repo").value = cfg.repo;
+        if (cfg.path) $("path").value = cfg.path;
+        if (cfg.branch) $("branch").value = cfg.branch;
+      } catch {}
+      const tok = sessionStorage.getItem("driverslog_pat");
+      if (tok) $("token").value = tok;
+    }
+
+    function saveCfg() {
+      localStorage.setItem(cfgKey, JSON.stringify({
+        repo: $("repo").value.trim() || "pasci01-cpu/fahrtenbuch-data",
+        path: $("path").value.trim() || "fahrtenbuch.csv",
+        branch: $("branch").value.trim() || "main"
+      }));
+      const tok = $("token").value.trim();
+      if (tok) sessionStorage.setItem("driverslog_pat", tok);
+    }
+
+    function parseCsv(text) {
+      return text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => l.split(";").map(c => c.trim()));
+    }
+
+    function decodeBase64Utf8(b64) {
+      const bin = atob(b64.replace(/\n/g, ""));
+      const bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+
+    function esc(v) {
+      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderRows(rows) {
+      $("theadRow").innerHTML = HEADERS.map(h => `<th>${esc(h)}</th>`).join("");
+      let totalKm = 0, totalKwh = 0;
+      const html = rows.slice().reverse().map(r => {
+        const km = parseFloat((r[6] || "0").replace(",", "."));
+        const kwh = parseFloat((r[13] || "0").replace(",", "."));
+        if (!Number.isNaN(km)) totalKm += km;
+        if (!Number.isNaN(kwh)) totalKwh += kwh;
+        const cells = Array.from({ length: HEADERS.length }, (_, i) => `<td>${esc(r[i] ?? "")}</td>`);
+        return `<tr>${cells.join("")}</tr>`;
+      }).join("");
+
+      $("tbodyRows").innerHTML = html || `<tr><td colspan="${HEADERS.length}">Keine Fahrten gefunden.</td></tr>`;
+      $("kpiTrips").textContent = String(rows.length);
+      $("kpiKm").textContent = totalKm.toFixed(1);
+      $("kpiKwh").textContent = totalKwh.toFixed(2);
+      $("kpiAvg").textContent = totalKm > 0 ? ((totalKwh / totalKm) * 100).toFixed(1) : "–";
+    }
+
+    async function syncCsv() {
+      saveCfg();
+      const repo = $("repo").value.trim();
+      const path = encodeURIComponent($("path").value.trim() || "fahrtenbuch.csv");
+      const branch = encodeURIComponent($("branch").value.trim() || "main");
+      const token = $("token").value.trim();
+      if (!repo || !token) {
+        $("status").textContent = "Bitte Repo (owner/repo) und PAT angeben.";
+        return;
+      }
+      $("status").textContent = "Lade CSV von GitHub...";
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}?ref=${branch}`, {
+          headers: {
+            "Accept": "application/vnd.github+json",
+            "Authorization": `Bearer ${token}`
+          }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const rows = parseCsv(decodeBase64Utf8(data.content || ""));
+        renderRows(rows);
+        $("status").textContent = `Synchronisiert (${rows.length} Fahrten).`;
+      } catch (err) {
+        $("status").textContent = `Fehler: ${err.message}`;
+      }
+    }
+
+    $("syncBtn").addEventListener("click", syncCsv);
+    $("clearTokenBtn").addEventListener("click", () => {
+      sessionStorage.removeItem("driverslog_pat");
+      $("token").value = "";
+      $("status").textContent = "Token aus Session entfernt.";
+    });
+
+    loadCfg();
+    renderRows([]);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>
