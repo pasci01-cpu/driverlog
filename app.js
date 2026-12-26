@@ -95,31 +95,35 @@
 
   function updateGlobalSyncIndicator() {
     const gDot = $("globalSyncDot");
+    const mDot = $("mobileSyncDot");
     const sBtn = $("setupBtn");
+    const mBtn = $("mobileSetupBtn");
     if (!gDot || !sBtn) return;
 
+    const applyDot = (dotCls, titleText) => {
+      gDot.className = dotCls;
+      if (mDot) mDot.className = `${dotCls} mobile-sync-dot`;
+      sBtn.title = titleText;
+      if (mBtn) mBtn.title = titleText;
+    };
+
     if (state.syncStatus === "busy") {
-      gDot.className = "sync-dot busy";
-      sBtn.title = "Synchronisiere…";
+      applyDot("sync-dot busy", "Synchronisiere…");
       return;
     }
     if (state.syncStatus === "err") {
-      gDot.className = "sync-dot err";
-      sBtn.title = "Sync-Fehler — Setup öffnen";
+      applyDot("sync-dot err", "Sync-Fehler — Setup öffnen");
       return;
     }
     if (isDemo()) {
-      gDot.className = "sync-dot ok";
-      sBtn.title = state.demoLock ? "Setup (Demo-Ansicht)" : "Setup & Einstellungen (Demo aktiv)";
+      applyDot("sync-dot ok", state.demoLock ? "Setup (Demo-Ansicht)" : "Setup & Einstellungen (Demo aktiv)");
       return;
     }
     if (state.rawRealCsv) {
-      gDot.className = "sync-dot ok";
       const zPart = state.realZaptecSessions.length > 0 ? ` · Zaptec (${state.realZaptecSessions.length})` : "";
-      sBtn.title = `Sync OK (${state.trips.length} Fahrten${zPart}) — Setup öffnen`;
+      applyDot("sync-dot ok", `Sync OK (${state.trips.length} Fahrten${zPart}) — Setup öffnen`);
     } else {
-      gDot.className = "sync-dot";
-      sBtn.title = "Noch nicht synchronisiert — Setup öffnen";
+      applyDot("sync-dot", "Noch nicht synchronisiert — Setup öffnen");
     }
   }
 
@@ -2680,6 +2684,7 @@
     $("switchRealFromDemo2").onclick = () => switchDataSource("real");
     $("switchRealFromDemo3").onclick = () => switchDataSource("real");
     $("setupBtn").onclick = openSyncModal;
+    if ($("mobileSetupBtn")) $("mobileSetupBtn").onclick = openSyncModal;
     $("cfgVehicleBadge").oninput = (e) => {
       state.vehicleBadge = e.target.value.trim();
       if (!state.demoLock) D.saveVehicleBadge(state.vehicleBadge);
