@@ -2148,25 +2148,8 @@
       $("syncModalStatus").textContent = "Noch kein GitHub Sync durchgeführt.";
     }
 
-    refreshExportCategorySelect();
     renderAliasList();
     $("syncModal").classList.remove("hidden");
-  }
-
-  function refreshExportCategorySelect() {
-    const sel = $("exportCategorySelect");
-    if (!sel) return;
-    const prev = sel.value || "all";
-    const counts = { all: state.trips.length, geschaeftlich: 0, arbeitsweg: 0, privat: 0, offen: 0 };
-    for (const t of state.trips) {
-      const cat = getTripMeta(t.id).category;
-      counts[cat] = (counts[cat] || 0) + 1;
-    }
-    sel.innerHTML = [
-      `<option value="all">Alle Fahrten (${counts.all})</option>`,
-      ...CATEGORIES.map((c) => `<option value="${c.key}">${c.label} (${counts[c.key] || 0})</option>`)
-    ].join("");
-    sel.value = prev;
   }
 
   function closeSyncModal() {
@@ -2201,7 +2184,7 @@
   }
 
   /* ---------- Export CSV, Native Excel (.xlsx) & JSON Backup ---------- */
-  const EXPORT_COLUMNS = [
+  const EXPORT_COLUMNS_FULL = [
     { key: "tripNumber", header: "Fahrt", type: "int", width: 8 },
     { key: "startStr", header: "Startzeit", type: "str", width: 17 },
     { key: "endStr", header: "Endzeit", type: "str", width: 17 },
@@ -2226,6 +2209,16 @@
     { key: "cause", header: "Anlass", type: "str", width: 22 },
     { key: "note", header: "Notiz", type: "str", width: 28 },
     { key: "chained", header: "Verkettet", type: "str", width: 11 }
+  ];
+
+  const EXPORT_COLUMNS_CATEGORY = [
+    { key: "startLabel", header: "Start", type: "str", width: 26 },
+    { key: "endLabel", header: "Ende", type: "str", width: 26 },
+    { key: "startKm", header: "Start-km", type: "num", width: 12 },
+    { key: "endKm", header: "Ende-km", type: "num", width: 12 },
+    { key: "distKm", header: "Distanz (km)", type: "num", width: 14 },
+    { key: "category", header: "Kategorie", type: "str", width: 16 },
+    { key: "partner", header: "Geschäftspartner", type: "str", width: 24 }
   ];
 
   function buildExportRows(trips) {
@@ -2405,13 +2398,15 @@
     // Summary row (styles 4/5/6)
     if (summaryStats) {
       const sRow = rows.length + 2;
+      const hasTripNumberCol = columns.some((col) => col.key === "tripNumber");
       const sCells = columns.map((c, ci) => {
         const ref = `${colIdxToLetters(ci)}${sRow}`;
-        if (c.key === "tripNumber") {
-          return `<c r="${ref}" t="inlineStr" s="4"><is><t>Total</t></is></c>`;
+        if (ci === 0) {
+          const label = hasTripNumberCol ? "Total" : `Total (${summaryStats.count} ${summaryStats.count === 1 ? "Fahrt" : "Fahrten"})`;
+          return `<c r="${ref}" t="inlineStr" s="4"><is><t>${xmlEsc(label)}</t></is></c>`;
         }
         if (c.key === "startStr") {
-          return `<c r="${ref}" t="inlineStr" s="4"><is><t>${xmlEsc(`${summaryStats.count} Fahrten`)}</t></is></c>`;
+          return `<c r="${ref}" t="inlineStr" s="4"><is><t>${xmlEsc(`${summaryStats.count} ${summaryStats.count === 1 ? "Fahrt" : "Fahrten"}`)}</t></is></c>`;
         }
         if (c.key === "durationMin") {
           return `<c r="${ref}" t="n" s="6"><v>${Math.round(summaryStats.totalMin)}</v></c>`;
@@ -2518,26 +2513,28 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function exportTrips(format, categoryKey, sourceTrips, periodSlug) {
+  function exportTrips(format, categoryKey, sourceTrips, periodSlug, schemaMode) {
     const catKey = categoryKey || "all";
+    const isCategorySchema = schemaMode === "category";
+    const columns = isCategorySchema ? EXPORT_COLUMNS_CATEGORY : EXPORT_COLUMNS_FULL;
     const baseTrips = Array.isArray(sourceTrips) ? sourceTrips : state.trips;
     const trips = catKey === "all"
       ? baseTrips
       : baseTrips.filter((t) => getTripMeta(t.id).category === catKey);
 
-    const catLabel = catKey === "all" ? "Alle Fahrten" : getCategoryInfo(catKey).label;
+    const catLabel = catKey === "all" ? (isCategorySchema ? "Alle Fahrten" : "Alle Daten") : getCategoryInfo(catKey).label;
     if (trips.length === 0) {
       showBanner(`Keine Fahrten in „${catLabel}“ zum Exportieren vorhanden.`, "error");
       return;
     }
 
     const rows = buildExportRows(trips);
-    const slugCat = catKey === "all" ? "alle" : catKey;
+    const slugCat = catKey === "all" ? (isCategorySchema ? "alle_kategorien" : "alle_daten") : catKey;
     const slugDate = periodSlug || D.formatDateIso(new Date());
 
     if (format === "xlsx") {
       const stats = calcWeightedStats(trips);
-      const blob = buildXlsxBlob(catLabel, EXPORT_COLUMNS, rows, stats);
+      const blob = buildXlsxBlob(catLabel, columns, rows, stats);
       triggerBlobDownload(blob, `fahrtenbuch_${slugCat}_${slugDate}.xlsx`);
       showBanner(`Excel-Export „${catLabel}“ gespeichert (${trips.length} Fahrten).`, "success");
       return;
@@ -2549,8 +2546,8 @@
       if (/[;"]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
       return s;
     };
-    const headerLine = EXPORT_COLUMNS.map((c) => csvCell(c.header)).join(";");
-    const dataLines = rows.map((row) => EXPORT_COLUMNS.map((c) => csvCell(row[c.key])).join(";"));
+    const headerLine = columns.map((c) => csvCell(c.header)).join(";");
+    const dataLines = rows.map((row) => columns.map((c) => csvCell(row[c.key])).join(";"));
     const blob = new Blob(["\uFEFF" + [headerLine, ...dataLines].join("\r\n")], { type: "text/csv;charset=utf-8;" });
     triggerBlobDownload(blob, `fahrtenbuch_${slugCat}_${slugDate}.csv`);
     showBanner(`CSV-Export „${catLabel}“ gespeichert (${trips.length} Fahrten).`, "success");
@@ -2688,21 +2685,21 @@
       if (!state.demoLock) D.saveVehicleBadge(state.vehicleBadge);
       renderHeader();
     };
-    $("exportCsvBtn").onclick = () => exportTrips("csv", $("exportCategorySelect").value, state.trips, null);
-    $("exportXlsxBtn").onclick = () => exportTrips("xlsx", $("exportCategorySelect").value, state.trips, null);
+    $("exportCsvBtn").onclick = () => exportTrips("csv", "all", state.trips, null, "full");
+    $("exportXlsxBtn").onclick = () => exportTrips("xlsx", "all", state.trips, null, "full");
     $("statsExportAllCsvBtn").onclick = () => {
       const { trips, slug } = getStatsPeriodTripsAndSlug();
-      exportTrips("csv", "all", trips, slug);
+      exportTrips("csv", "all", trips, slug, "category");
     };
     $("statsExportAllXlsxBtn").onclick = () => {
       const { trips, slug } = getStatsPeriodTripsAndSlug();
-      exportTrips("xlsx", "all", trips, slug);
+      exportTrips("xlsx", "all", trips, slug, "category");
     };
     $("statsCategoryBreakdown").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-export-cat][data-export-fmt]");
       if (!btn || btn.disabled) return;
       const { trips, slug } = getStatsPeriodTripsAndSlug();
-      exportTrips(btn.dataset.exportFmt, btn.dataset.exportCat, trips, slug);
+      exportTrips(btn.dataset.exportFmt, btn.dataset.exportCat, trips, slug, "category");
     });
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {

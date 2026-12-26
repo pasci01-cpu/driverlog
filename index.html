@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="./styles.css?v=x540-3" />
+  <link rel="stylesheet" href="./styles.css?v=x540-4" />
 </head>
 <body>
   <header class="app-header">
@@ -283,17 +283,10 @@
 
           <div class="setup-row">
             <div style="flex:1; min-width:160px;">
-              <div style="font-weight:600; color:#fff;">Fahrten exportieren</div>
-              <div class="kpi-sub">Alle Fahrten oder nach Kategorie als CSV / Excel (.xlsx)</div>
+              <div style="font-weight:600; color:#fff;">Export alle Daten</div>
+              <div class="kpi-sub">Alle Fahrten mit sämtlichen Fahrzeug- &amp; Sensordaten</div>
             </div>
             <div class="setup-export-controls">
-              <select id="exportCategorySelect" class="select" aria-label="Export-Kategorie">
-                <option value="all">Alle Fahrten</option>
-                <option value="geschaeftlich">Geschäftlich</option>
-                <option value="arbeitsweg">Arbeitsweg</option>
-                <option value="privat">Privat</option>
-                <option value="offen">Offen</option>
-              </select>
               <button id="exportCsvBtn" class="btn btn-sm" type="button">CSV</button>
               <button id="exportXlsxBtn" class="btn btn-accent btn-sm" type="button">Excel</button>
             </div>
@@ -480,6 +473,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="./data.js"></script>
-  <script src="./app.js?v=x540-3"></script>
+  <script src="./app.js?v=x540-4"></script>
 </body>
 </html>
