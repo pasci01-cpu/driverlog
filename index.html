@@ -1,182 +1,412 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" class="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DriversLog EV</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>DriversLog — Mercedes-Benz GLC 400 4MATIC EQ</title>
+  <meta name="description" content="EV Fahrtenbuch & Leasing-Tracker für Mercedes-Benz GLC 400 4MATIC EQ" />
+  <meta name="theme-color" content="#090c10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="DriversLog" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <meta name="theme-color" content="#0f172a" />
-  <style>
-    :root { --bg:#0f172a; --panel:#1e293b; --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; }
-    * { box-sizing: border-box; }
-    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); padding:16px; }
-    .wrap { max-width:1280px; margin:0 auto; display:grid; gap:16px; }
-    .card { background:var(--panel); border-radius:12px; padding:16px; }
-    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; }
-    label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
-    input, button { border-radius:8px; border:1px solid #334155; padding:10px 12px; font-size:14px; }
-    input { background:#0f172a; color:var(--text); }
-    button { background:var(--accent); color:#0f172a; font-weight:600; border:none; cursor:pointer; }
-    button.secondary { background:#334155; color:var(--text); }
-    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
-    .kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; }
-    .kpi .v { font-size:22px; font-weight:700; margin-top:4px; }
-    .table-wrap { overflow:auto; max-height:65vh; }
-    table { width:100%; border-collapse:collapse; font-size:12px; }
-    th, td { padding:7px 9px; border-bottom:1px solid #334155; text-align:left; white-space:nowrap; }
-    th { position:sticky; top:0; background:#0f172a; }
-    .status { font-size:13px; color:var(--muted); }
-  </style>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h1 style="margin:0 0 12px;">DriversLog EV</h1>
-      <div class="grid">
-        <label>Private Repo (owner/repo)
-          <input id="repo" value="pasci01-cpu/fahrtenbuch-data" />
-        </label>
-        <label>CSV-Pfad im Repo
-          <input id="path" value="fahrtenbuch.csv" />
-        </label>
-        <label>Branch
-          <input id="branch" value="main" />
-        </label>
-        <label>Fine-Grained PAT (nur Session)
-          <input id="token" type="password" placeholder="github_pat_..." autocomplete="off" />
-        </label>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="header-top">
+        <div class="brand-wrap">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9.5" stroke="#1e293b" stroke-width="1.8" />
+              <path d="M13.3 5.2 7.8 13h4l-1.1 5.8 5.5-7.8h-4l1.1-5.8Z" fill="#00adef" />
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title-row">
+              <h1 class="brand-title">DriversLog</h1>
+              <span class="model-badge">GLC 400 4MATIC EQ</span>
+            </div>
+            <div id="headerSubline" class="brand-subline tabular">Initialisiere Fahrtenbuch…</div>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button id="toggleClassBtn" class="toggle-pill" type="button" aria-pressed="false" title="Optionale Fahrtenklassifizierung ein- oder ausblenden">
+            <span>Klassifizierung</span>
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </button>
+
+          <div class="segmented" role="group" aria-label="Datenquelle">
+            <button id="srcRealBtn" type="button" data-source="real">Echte Daten</button>
+            <button id="srcDemoBtn" type="button" data-source="demo">Demo 2026</button>
+          </div>
+
+          <button id="haSyncBtn" class="btn btn-soft" type="button">
+            <span id="syncDot" class="sync-dot"></span>
+            <span>HA Sync</span>
+          </button>
+
+          <button id="zaptecHeaderPill" class="zaptec-status-pill" type="button" title="Zaptec-Verbindungsstatus (klicken für Einstellungen)">
+            <span id="zaptecHeaderDot" class="sync-dot"></span>
+            <span id="zaptecHeaderLabel">Zaptec aus</span>
+          </button>
+
+          <button id="exportCsvBtn" class="btn" type="button" title="Fahrtenbuch als CSV exportieren">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>CSV</span>
+          </button>
+        </div>
       </div>
-      <div class="row" style="margin-top:12px;">
-        <button id="syncBtn">CSV synchronisieren</button>
-        <button id="clearTokenBtn" class="secondary" type="button">Token löschen</button>
-        <span id="status" class="status">Bereit.</span>
-      </div>
+
+      <nav class="nav-tabs" aria-label="Hauptnavigation">
+        <button id="tabLogbookBtn" class="nav-tab active" type="button" data-tab="logbook">Fahrtenbuch</button>
+        <button id="tabStatsBtn" class="nav-tab" type="button" data-tab="stats">Statistiken &amp; Leasing</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-wrap">
+    <div id="statusBanner" class="status-banner hidden" role="status">
+      <span id="statusText"></span>
+      <button id="statusDismissBtn" class="btn btn-sm" type="button">OK</button>
     </div>
 
-    <div class="kpis">
-      <div class="card kpi"><div class="status">Fahrten</div><div id="kpiTrips" class="v">–</div></div>
-      <div class="card kpi"><div class="status">Distanz (km)</div><div id="kpiKm" class="v">–</div></div>
-      <div class="card kpi"><div class="status">Energie (kWh)</div><div id="kpiKwh" class="v">–</div></div>
-      <div class="card kpi"><div class="status">Ø Verbrauch (kWh/100km)</div><div id="kpiAvg" class="v">–</div></div>
-    </div>
+    <!-- TAB 1: FAHRTENBUCH -->
+    <section id="tabLogbook" style="display:grid; gap:14px;">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Gesamtdistanz</div>
+          <div id="kpiDist" class="kpi-value tabular">–</div>
+          <div id="kpiDistSub" class="kpi-sub tabular">–</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Ø Verbrauch</div>
+          <div id="kpiCons" class="kpi-value accent tabular">–</div>
+          <div id="kpiConsSub" class="kpi-sub tabular">–</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Fahrten &amp; Fahrzeit</div>
+          <div id="kpiTrips" class="kpi-value tabular">–</div>
+          <div id="kpiTripsSub" class="kpi-sub tabular">–</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Ladevorgänge</div>
+          <div id="kpiCharges" class="kpi-value emerald tabular">–</div>
+          <div id="kpiChargesSub" class="kpi-sub tabular">–</div>
+        </div>
+      </div>
 
-    <div class="card">
-      <div class="table-wrap">
-        <table>
-          <thead><tr id="theadRow"></tr></thead>
-          <tbody id="tbodyRows"></tbody>
-        </table>
+      <!-- Optional Classification Panel -->
+      <div id="classificationPanel" class="class-panel hidden">
+        <div class="class-bar" id="classBar"></div>
+        <div class="class-tiles" id="classTiles"></div>
+        <div class="search-controls">
+          <input id="searchInput" class="input" type="search" placeholder="Suche nach Ort, Partner, Anlass, Notiz…" style="flex:1; min-width:210px;" />
+          <input id="dateFromInput" class="input" type="date" title="Von Datum" />
+          <input id="dateToInput" class="input" type="date" title="Bis Datum" />
+          <button id="clearFiltersBtn" class="btn btn-sm" type="button">Filter zurücksetzen</button>
+        </div>
+      </div>
+
+      <!-- Demo Mode Indicator (Tab 1) -->
+      <div id="demoBannerLogbook" class="demo-pill-banner hidden">
+        <span><strong>Demo-Modus aktiv</strong> — rein fiktive Schweizer Beispieldaten (komplett getrennt von deinen echten Fahrten).</span>
+        <button id="switchRealFromDemo1" class="btn btn-sm" type="button">Zu Echte Daten</button>
+      </div>
+
+      <!-- Quick Hierarchy Filter -->
+      <div class="toolbar">
+        <div class="pill-group" id="hierarchyPills" role="group" aria-label="Zeitraum-Ansicht">
+          <button class="filter-pill active" type="button" data-view="all">Alle</button>
+          <button class="filter-pill" type="button" data-view="days">Tage</button>
+          <button class="filter-pill" type="button" data-view="weeks">Wochen</button>
+          <button class="filter-pill" type="button" data-view="months">Monate</button>
+          <button class="filter-pill" type="button" data-view="years">Jahre</button>
+        </div>
+        <div class="form-actions">
+          <span id="visibleCountLabel" class="kpi-sub tabular"></span>
+          <button id="toggleAllGroupsBtn" class="btn btn-sm" type="button">Alle ausklappen</button>
+        </div>
+      </div>
+
+      <!-- Contextual Month / Year Filter Strip -->
+      <div id="periodSubFilter" class="subfilter-strip hidden"></div>
+
+      <div id="timelineContainer" class="timeline-list"></div>
+    </section>
+
+    <!-- TAB 2: STATISTIKEN & LEASING -->
+    <section id="tabStats" class="hidden" style="display:grid; gap:16px;">
+      <div id="demoBannerStats" class="demo-pill-banner hidden">
+        <span><strong>Demo-Modus (Statistiken &amp; Leasing)</strong> — zeigt fiktiven Demo-Leasingvertrag (01.01.2026 · 15'000 km/Jahr) &amp; Demo-Kategorien.</span>
+        <button id="switchRealFromDemo2" class="btn btn-sm" type="button">Zu Echte Daten</button>
+      </div>
+
+      <div class="leasing-card">
+        <div class="toolbar">
+          <div>
+            <h2 style="margin:0; font-size:16px; color:#fff;">Leasing-Kontingent</h2>
+            <div id="leasingHeadline" class="kpi-sub" style="margin-top:2px;">–</div>
+          </div>
+          <button id="toggleLeasingEditBtn" class="btn btn-sm" type="button">Vertragsdaten anpassen</button>
+        </div>
+
+        <div id="leasingEditForm" class="form-grid hidden" style="padding:12px; background:var(--surface); border-radius:var(--radius-sm); border:1px solid var(--border);">
+          <div class="field">
+            <label for="leaseStartDate">Vertragsbeginn</label>
+            <input id="leaseStartDate" class="input" type="date" />
+          </div>
+          <div class="field">
+            <label for="leaseStartKm">Start-Kilometerstand (km)</label>
+            <input id="leaseStartKm" class="input tabular" type="number" min="0" step="1" />
+          </div>
+          <div class="field">
+            <label for="leaseAnnualKm">Jahreskontingent (km/Jahr)</label>
+            <input id="leaseAnnualKm" class="input tabular" type="number" min="1000" step="500" />
+          </div>
+          <div class="field">
+            <label for="leaseMonths">Laufzeit (Monate)</label>
+            <input id="leaseMonths" class="input tabular" type="number" min="6" max="84" step="1" />
+          </div>
+          <div class="form-actions" style="grid-column: 1 / -1;">
+            <button id="saveLeasingBtn" class="btn btn-accent btn-sm" type="button">Speichern</button>
+            <button id="resetLeasingBtn" class="btn btn-sm" type="button">Standard (05.06.2026 · 18'000 km/J)</button>
+          </div>
+        </div>
+
+        <div class="detail-grid" id="leasingKpis"></div>
+
+        <div class="leasing-progress-wrap">
+          <div class="leasing-bar-track">
+            <div id="leasingBarFill" class="leasing-bar-fill" style="width:0%"></div>
+            <div id="leasingSollMarker" class="leasing-soll-marker" style="left:0%" title="Pro-rata Soll-Stand"></div>
+          </div>
+          <div id="leasingBarLabels" class="leasing-bar-labels tabular"></div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="form-actions">
+          <label for="statsPeriodSelect" style="font-size:12.5px; color:var(--text-secondary);">Analyse-Zeitraum:</label>
+          <select id="statsPeriodSelect" class="select"></select>
+        </div>
+      </div>
+
+      <div class="detail-grid" id="statsSummaryKpis"></div>
+
+      <!-- Zeitraum-Vergleich (Wochen / Monate / Jahre) -->
+      <div class="compare-card">
+        <div class="compare-controls">
+          <div>
+            <h2 style="margin:0; font-size:15.5px; color:#fff;">Zeitraum-Vergleich</h2>
+            <div class="kpi-sub" style="margin-top:2px;">Vergleiche beliebige Wochen, Monate oder Jahre direkt miteinander</div>
+          </div>
+          <div class="segmented" id="compareModeSwitch" role="group" aria-label="Vergleichs-Ebene">
+            <button type="button" data-compare-mode="weeks">Wochen</button>
+            <button type="button" data-compare-mode="months" class="active">Monate</button>
+            <button type="button" data-compare-mode="years">Jahre</button>
+          </div>
+        </div>
+        <div class="compare-selects">
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="cat-dot" style="background:var(--accent);"></span>
+            <select id="compareSelectA" class="select"></select>
+          </div>
+          <span style="color:var(--text-muted); font-weight:600; font-size:12px;">vs.</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="cat-dot" style="background:#64748b;"></span>
+            <select id="compareSelectB" class="select"></select>
+          </div>
+        </div>
+        <div id="compareResultsGrid" class="compare-grid"></div>
+      </div>
+
+      <div class="analytics-grid">
+        <div class="panel-card">
+          <h3 class="section-title">Monatsverlauf (Distanz &amp; Ø Verbrauch)</h3>
+          <div id="monthlyChart" class="monthly-chart"></div>
+        </div>
+        <div class="panel-card">
+          <h3 class="section-title">Top-5 Ziele</h3>
+          <div id="topDestinations" class="top-dest-list"></div>
+          <h3 class="section-title" style="margin-top:8px;">Aufteilung nach Kategorie</h3>
+          <div id="statsCategoryBreakdown" class="top-dest-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- HA SYNC & BACKUP MODAL -->
+  <div id="syncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-dialog compact">
+      <div class="modal-header">
+        <div>
+          <h2 id="syncModalTitle" class="modal-title">Home Assistant &amp; GitHub Sync</h2>
+          <div class="modal-subtitle">Read-only CSV-Abruf aus deinem privaten GitHub-Repo</div>
+        </div>
+        <button id="closeSyncModalBtn" class="modal-close" type="button" aria-label="Schliessen">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-section">
+          <h3 class="section-title">GitHub Private Repo</h3>
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfgRepo">Repository (owner/repo)</label>
+              <input id="cfgRepo" class="input" type="text" placeholder="pasci01-cpu/fahrtenbuch-data" />
+            </div>
+            <div class="field">
+              <label for="cfgPath">CSV-Pfad</label>
+              <input id="cfgPath" class="input" type="text" placeholder="fahrtenbuch.csv" />
+            </div>
+            <div class="field">
+              <label for="cfgBranch">Branch</label>
+              <input id="cfgBranch" class="input" type="text" placeholder="main" />
+            </div>
+            <div class="field">
+              <label for="cfgToken">Fine-Grained PAT (nur Lesen)</label>
+              <input id="cfgToken" class="input" type="password" placeholder="github_pat_…" autocomplete="off" />
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input id="cfgRememberToken" type="checkbox" checked />
+            <span>Token auf diesem Gerät merken (empfohlen für iPhone-PWA)</span>
+          </label>
+
+          <div class="form-actions">
+            <button id="runSyncBtn" class="btn btn-accent" type="button">Jetzt synchronisieren</button>
+            <button id="clearTokenBtn" class="btn btn-danger-soft" type="button">Token löschen</button>
+          </div>
+          <div id="syncModalStatus" class="kpi-sub">Bereit.</div>
+        </div>
+
+        <div class="detail-section">
+          <h3 class="section-title">Zaptec Ladekosten (optional)</h3>
+          <div class="kpi-sub">Lädt verschlüsselte Sitzungen &amp; Stromkosten aus <code>zaptec-laden/data.enc.json</code>. Tipp: Wenn im privaten Repo eine <code>driverslog-config.json</code> mit <code>zaptecPassword</code> liegt, erfolgt der Abruf automatisch ohne zweites Passwort.</div>
+          <div class="form-grid">
+            <div class="field" style="grid-column: 1 / -1;">
+              <label for="cfgZaptecUrl">Zaptec Daten-URL</label>
+              <input id="cfgZaptecUrl" class="input" type="url" placeholder="https://pasci01-cpu.github.io/zaptec-laden/data.enc.json" />
+            </div>
+            <div class="field">
+              <label for="cfgZaptecPassword">Zaptec Seitenpasswort (SITE_PASSWORD)</label>
+              <input id="cfgZaptecPassword" class="input" type="password" placeholder="Optional – oder via driverslog-config.json" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="cfgZaptecUserFilter">Benutzer- / RFID-Filter (optional)</label>
+              <input id="cfgZaptecUserFilter" class="input" type="text" placeholder="Leer = alle Sitzungen" />
+            </div>
+          </div>
+          <label class="checkbox-row">
+            <input id="cfgRememberZaptecPwd" type="checkbox" checked />
+            <span>Zaptec-Passwort auf diesem Gerät merken</span>
+          </label>
+          <div class="form-actions">
+            <button id="runZaptecSyncBtn" class="btn btn-soft btn-sm" type="button">Zaptec laden</button>
+            <button id="clearZaptecBtn" class="btn btn-danger-soft btn-sm" type="button">Zaptec-Daten &amp; Passwort löschen</button>
+          </div>
+          <div id="zaptecSyncStatus" class="kpi-sub">Noch keine Zaptec-Daten geladen.</div>
+        </div>
+
+        <div class="detail-section">
+          <h3 class="section-title">Lokale CSV &amp; App-Backup (JSON)</h3>
+          <div class="kpi-sub">Die Synology-CSV bleibt unverändert read-only. Klassifizierungen, Notizen, GPS-Aliase und Leasing-Daten liegen lokal im Browser und lassen sich als JSON sichern.</div>
+          <div class="form-actions">
+            <label class="btn" style="cursor:pointer;">
+              Lokale CSV laden
+              <input id="localCsvInput" type="file" accept=".csv,text/csv,text/plain" class="hidden" />
+            </label>
+            <button id="exportBackupBtn" class="btn" type="button">JSON-Backup speichern</button>
+            <label class="btn" style="cursor:pointer;">
+              JSON-Backup laden
+              <input id="importBackupInput" type="file" accept=".json,application/json" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <h3 class="section-title">Gespeicherte GPS-Aliase</h3>
+          <div id="aliasListContainer" class="endpoint-list"></div>
+        </div>
       </div>
     </div>
   </div>
 
-  <script>
-    const HEADERS = [
-      "Start", "Ende", "Startort", "Zielort", "Start km", "Ende km", "Distanz km",
-      "Start m", "Ende m", "Δm", "Start SoC", "Ende SoC", "ΔSoC", "Energie kWh",
-      "Verbrauch SoC/100", "Bord Start", "Bord Reset", "Start Reichw.", "Ende Reichw.",
-      "ΔReichw.", "Batt Start °C", "Batt Ende °C", "Vorklima", "Ø Tempo",
-      "Eco Total", "Eco Acc", "Eco Const", "Eco Free", "Eco Bonus",
-      "RD VL", "RD VR", "RD HL", "RD HR", "RD Warnung", "12V Batt",
-      "Aussen Start °C", "Aussen Ende °C", "Wetter"
-    ];
-    const $ = (id) => document.getElementById(id);
-    const cfgKey = "driverslog_repo_cfg_v1";
+  <!-- TRIP DETAIL MODAL -->
+  <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h2 id="detailModalTitle" class="modal-title">Fahrtdetails</h2>
+          <div id="detailModalSubtitle" class="modal-subtitle tabular">–</div>
+        </div>
+        <button id="closeDetailModalBtn" class="modal-close" type="button" aria-label="Schliessen">&times;</button>
+      </div>
+      <div class="modal-body" id="detailModalBody"></div>
+    </div>
+  </div>
 
-    function loadCfg() {
-      try {
-        const cfg = JSON.parse(localStorage.getItem(cfgKey) || "{}");
-        if (cfg.repo) $("repo").value = cfg.repo;
-        if (cfg.path) $("path").value = cfg.path;
-        if (cfg.branch) $("branch").value = cfg.branch;
-      } catch {}
-      const tok = sessionStorage.getItem("driverslog_pat");
-      if (tok) $("token").value = tok;
-    }
+  <!-- MANUAL CHARGING COST MODAL -->
+  <div id="chargeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chargeModalTitle">
+    <div class="modal-dialog compact">
+      <div class="modal-header">
+        <div>
+          <h2 id="chargeModalTitle" class="modal-title">Ladekosten erfassen</h2>
+          <div id="chargeModalSubtitle" class="modal-subtitle tabular">–</div>
+        </div>
+        <button id="closeChargeModalBtn" class="modal-close" type="button" aria-label="Schliessen">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-section">
+          <div class="form-grid">
+            <div class="field" style="grid-column: 1 / -1;">
+              <label for="chgStation">Anbieter / Ladestation</label>
+              <input id="chgStation" class="input" type="text" placeholder="z. B. IONITY, Fastned, Supercharger" />
+            </div>
+            <div class="field">
+              <label for="chgEnergyKwh">Geladene Energie (kWh)</label>
+              <input id="chgEnergyKwh" class="input tabular" type="number" min="0" step="0.1" placeholder="z. B. 34.5" />
+            </div>
+            <div class="field">
+              <label for="chgCostChf">Kosten (CHF)</label>
+              <input id="chgCostChf" class="input tabular" type="number" min="0" step="0.05" placeholder="z. B. 18.90" />
+            </div>
+            <div class="field">
+              <label for="chgAvgKw">Ø Ladeleistung (kW, optional)</label>
+              <input id="chgAvgKw" class="input tabular" type="number" min="0" step="0.1" placeholder="z. B. 120" />
+            </div>
+            <div class="field">
+              <label for="chgDurMin">Ladedauer (Min, optional)</label>
+              <input id="chgDurMin" class="input tabular" type="number" min="0" step="1" placeholder="z. B. 25" />
+            </div>
+          </div>
+          <div id="chgComputedRp" class="kpi-sub tabular"></div>
+          <div class="form-actions">
+            <button id="saveChargeCostBtn" class="btn btn-accent btn-sm" type="button">Speichern</button>
+            <button id="deleteChargeCostBtn" class="btn btn-danger-soft btn-sm hidden" type="button">Manuellen Eintrag löschen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 
-    function saveCfg() {
-      localStorage.setItem(cfgKey, JSON.stringify({
-        repo: $("repo").value.trim() || "pasci01-cpu/fahrtenbuch-data",
-        path: $("path").value.trim() || "fahrtenbuch.csv",
-        branch: $("branch").value.trim() || "main"
-      }));
-      const tok = $("token").value.trim();
-      if (tok) sessionStorage.setItem("driverslog_pat", tok);
-    }
+  <!-- FLOATING CATEGORY DROPDOWN MENU -->
+  <div id="catMenuPopover" class="cat-menu-popover hidden" role="menu"></div>
 
-    function parseCsv(text) {
-      return text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => l.split(";").map(c => c.trim()));
-    }
-
-    function decodeBase64Utf8(b64) {
-      const bin = atob(b64.replace(/\n/g, ""));
-      const bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
-      return new TextDecoder("utf-8").decode(bytes);
-    }
-
-    function esc(v) {
-      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
-    function renderRows(rows) {
-      $("theadRow").innerHTML = HEADERS.map(h => `<th>${esc(h)}</th>`).join("");
-      let totalKm = 0, totalKwh = 0;
-      const html = rows.slice().reverse().map(r => {
-        const km = parseFloat((r[6] || "0").replace(",", "."));
-        const kwh = parseFloat((r[13] || "0").replace(",", "."));
-        if (!Number.isNaN(km)) totalKm += km;
-        if (!Number.isNaN(kwh)) totalKwh += kwh;
-        const cells = Array.from({ length: HEADERS.length }, (_, i) => `<td>${esc(r[i] ?? "")}</td>`);
-        return `<tr>${cells.join("")}</tr>`;
-      }).join("");
-
-      $("tbodyRows").innerHTML = html || `<tr><td colspan="${HEADERS.length}">Keine Fahrten gefunden.</td></tr>`;
-      $("kpiTrips").textContent = String(rows.length);
-      $("kpiKm").textContent = totalKm.toFixed(1);
-      $("kpiKwh").textContent = totalKwh.toFixed(2);
-      $("kpiAvg").textContent = totalKm > 0 ? ((totalKwh / totalKm) * 100).toFixed(1) : "–";
-    }
-
-    async function syncCsv() {
-      saveCfg();
-      const repo = $("repo").value.trim();
-      const path = encodeURIComponent($("path").value.trim() || "fahrtenbuch.csv");
-      const branch = encodeURIComponent($("branch").value.trim() || "main");
-      const token = $("token").value.trim();
-      if (!repo || !token) {
-        $("status").textContent = "Bitte Repo (owner/repo) und PAT angeben.";
-        return;
-      }
-      $("status").textContent = "Lade CSV von GitHub...";
-      try {
-        const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}?ref=${branch}`, {
-          headers: {
-            "Accept": "application/vnd.github+json",
-            "Authorization": `Bearer ${token}`
-          }
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const rows = parseCsv(decodeBase64Utf8(data.content || ""));
-        renderRows(rows);
-        $("status").textContent = `Synchronisiert (${rows.length} Fahrten).`;
-      } catch (err) {
-        $("status").textContent = `Fehler: ${err.message}`;
-      }
-    }
-
-    $("syncBtn").addEventListener("click", syncCsv);
-    $("clearTokenBtn").addEventListener("click", () => {
-      sessionStorage.removeItem("driverslog_pat");
-      $("token").value = "";
-      $("status").textContent = "Token aus Session entfernt.";
-    });
-
-    loadCfg();
-    renderRows([]);
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    }
-  </script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>

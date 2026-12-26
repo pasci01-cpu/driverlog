@@ -1,0 +1,2509 @@
+/* DriversLog — UI Controller, 4-Tier Chronology, Category Popover, Detail Modal & Leasing Analytics */
+(function () {
+  "use strict";
+
+  const D = window.DriversLogData;
+  const $ = (id) => document.getElementById(id);
+
+  const CATEGORIES = [
+    { key: "geschaeftlich", label: "Geschäftlich", color: "#00adef" },
+    { key: "arbeitsweg", label: "Arbeitsweg", color: "#a78bfa" },
+    { key: "privat", label: "Privat", color: "#6d28d9" },
+    { key: "offen", label: "Offen", color: "#64748b" }
+  ];
+
+  const state = {
+    activeTab: "logbook",
+    dataSource: "demo", // "real" | "demo"
+    classEnabled: false,
+    hierarchyView: "all", // "all" | "days" | "weeks" | "months" | "years"
+    selectedMonth: "all", // "all" | "YYYY-MM"
+    selectedYear: "all",  // "all" | "YYYY"
+    filterCategory: "all",
+    searchQuery: "",
+    dateFrom: "",
+    dateTo: "",
+    statsPeriod: "all",
+    rawRealCsv: "",
+    demoDefaultMeta: {},
+    trips: [],
+    chargingEvents: [],
+    zaptecSessions: [],
+    realZaptecSessions: [],
+    manualCharges: {},
+    activeChargeEditId: null,
+    compareMode: "months", // "weeks" | "months" | "years"
+    compareKeyA: "",
+    compareKeyB: "",
+    tripMeta: {},
+    aliases: [],
+    geoCache: {},
+    leasingCfg: D.DEFAULT_LEASING_CFG,
+    openGroups: new Set(),
+    allGroupsExpanded: false,
+    activeCatMenuTripId: null,
+    activeDetailTripId: null,
+    detailMap: null,
+    detailMapTileMode: "dark",
+    detailRouteCoords: null,
+    pickingTurnaround: false
+  };
+
+  function isDemo() {
+    return state.dataSource === "demo";
+  }
+
+  /* ---------- Utilities ---------- */
+  function esc(v) {
+    return String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function chevronSvg() {
+    return `<svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+  }
+
+  function showBanner(text, type) {
+    const el = $("statusBanner");
+    el.className = `status-banner ${type || "info"}`;
+    $("statusText").textContent = text;
+    el.classList.remove("hidden");
+  }
+
+  function hideBanner() {
+    $("statusBanner").classList.add("hidden");
+  }
+
+  function setSyncDot(status) {
+    const dot = $("syncDot");
+    dot.className = "sync-dot" + (status ? ` ${status}` : "");
+  }
+
+  function getTripMeta(tripId) {
+    const base = isDemo() ? (state.demoDefaultMeta[tripId] || {}) : {};
+    const m = Object.assign({}, base, state.tripMeta[tripId] || {});
+    return {
+      category: m.category || "offen",
+      partner: m.partner || "",
+      cause: m.cause || "",
+      note: m.note || "",
+      chained: Boolean(m.chained),
+      turnaroundCoord: m.turnaroundCoord || null
+    };
+  }
+
+  function setTripMeta(tripId, patch) {
+    const prev = getTripMeta(tripId);
+    state.tripMeta[tripId] = Object.assign({}, prev, patch);
+    D.saveTripMetaMap(state.tripMeta, isDemo());
+  }
+
+  function getCategoryInfo(key) {
+    return CATEGORIES.find((c) => c.key === key) || CATEGORIES[3];
+  }
+
+  function getEffectiveCoord(raw, parsedCoord) {
+    if (parsedCoord) return parsedCoord;
+    const low = String(raw || "").trim().toLowerCase();
+    if (!low) return null;
+    for (const a of state.aliases) {
+      if (Array.isArray(a.textHints) && a.textHints.includes(low) && typeof a.lat === "number" && typeof a.lon === "number") {
+        return { lat: a.lat, lon: a.lon, raw };
+      }
+    }
+    return null;
+  }
+
+  function resolveTripPlaces(trip) {
+    const startCoord = getEffectiveCoord(trip.startRaw, trip.startCoord);
+    const endCoord = getEffectiveCoord(trip.endRaw, trip.endCoord);
+    const start = D.resolvePlaceSync(trip.startRaw, startCoord, state.aliases, state.geoCache, isDemo());
+    const end = D.resolvePlaceSync(trip.endRaw, endCoord, state.aliases, state.geoCache, isDemo());
+    if (start.pendingGeocode && startCoord) {
+      D.enqueueReverseGeocode(startCoord, handleGeocodeResolved);
+    }
+    if (end.pendingGeocode && endCoord) {
+      D.enqueueReverseGeocode(endCoord, handleGeocodeResolved);
+    }
+    return {
+      startLabel: start.label,
+      endLabel: end.label,
+      startInfo: start,
+      endInfo: end,
+      startCoord,
+      endCoord
+    };
+  }
+
+  let geocodeRenderTimer = null;
+  function handleGeocodeResolved(key, label) {
+    state.geoCache[key] = label;
+    if (geocodeRenderTimer) clearTimeout(geocodeRenderTimer);
+    geocodeRenderTimer = setTimeout(() => renderAll(), 350);
+  }
+
+  function calcWeightedStats(trips) {
+    let totalKm = 0;
+    let totalMin = 0;
+    let weightedConsKm = 0;
+    let weightedEnergy = 0;
+    let totalEnergy = 0;
+
+    for (const t of trips) {
+      totalKm += t.distKm || 0;
+      totalMin += t.durationMin || 0;
+      totalEnergy += t.effectiveEnergyKwh || 0;
+      if (t.displayCons !== null && t.distKm > 0) {
+        weightedConsKm += t.distKm;
+        weightedEnergy += (t.displayCons * t.distKm) / 100;
+      }
+    }
+
+    const avgCons = weightedConsKm > 0 ? (weightedEnergy / weightedConsKm) * 100 : null;
+    return {
+      count: trips.length,
+      totalKm,
+      totalMin,
+      totalEnergy: weightedEnergy > 0 ? weightedEnergy : totalEnergy,
+      avgCons
+    };
+  }
+
+  /* ---------- Filtering (incl. Month & Year filters) ---------- */
+  function getTripMonthKey(t) {
+    return `${t.startDt.getFullYear()}-${String(t.startDt.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function getTripYearKey(t) {
+    return String(t.startDt.getFullYear());
+  }
+
+  function getFilteredTrips() {
+    return state.trips.filter((t) => {
+      if (state.selectedYear !== "all" && getTripYearKey(t) !== state.selectedYear) {
+        return false;
+      }
+      if (state.selectedMonth !== "all" && getTripMonthKey(t) !== state.selectedMonth) {
+        return false;
+      }
+      const meta = getTripMeta(t.id);
+      if (state.classEnabled && state.filterCategory !== "all" && meta.category !== state.filterCategory) {
+        return false;
+      }
+      if (state.classEnabled && state.dateFrom) {
+        if (D.formatDateIso(t.startDt) < state.dateFrom) return false;
+      }
+      if (state.classEnabled && state.dateTo) {
+        if (D.formatDateIso(t.startDt) > state.dateTo) return false;
+      }
+      if (state.classEnabled && state.searchQuery) {
+        const q = state.searchQuery.toLowerCase();
+        const places = resolveTripPlaces(t);
+        const hay = [
+          places.startLabel,
+          places.endLabel,
+          meta.partner,
+          meta.cause,
+          meta.note,
+          D.formatDateCH(t.startDt)
+        ].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  /* ---------- Data Loading (Strictly Isolated Demo vs. Real) ---------- */
+  function loadModeState() {
+    const demo = isDemo();
+    state.tripMeta = D.loadTripMetaMap(demo);
+    state.manualCharges = D.loadManualCharges(demo);
+    state.aliases = D.loadCustomAliases(demo);
+    state.leasingCfg = D.loadLeasingCfg(demo);
+  }
+
+  function loadActiveDataset(preserveOpen) {
+    loadModeState();
+    let csv = "";
+    if (isDemo()) {
+      const generated = D.generateDemoDataset();
+      csv = generated.csv;
+      state.demoDefaultMeta = generated.defaultTripMeta;
+    } else {
+      csv = state.rawRealCsv;
+      state.demoDefaultMeta = {};
+    }
+
+    state.trips = D.parseFahrtenbuchCsv(csv);
+    const rawCharges = D.detectChargingEvents(state.trips);
+    state.zaptecSessions = isDemo()
+      ? D.generateDemoZaptecSessions(state.trips, rawCharges)
+      : state.realZaptecSessions;
+    state.chargingEvents = D.enrichChargingEventsWithZaptec(rawCharges, state.trips, state.zaptecSessions, state.manualCharges);
+
+    // Validate selectedMonth/Year still exist in active dataset
+    const availMonths = new Set(state.trips.map(getTripMonthKey));
+    const availYears = new Set(state.trips.map(getTripYearKey));
+    if (state.selectedMonth !== "all" && !availMonths.has(state.selectedMonth)) state.selectedMonth = "all";
+    if (state.selectedYear !== "all" && !availYears.has(state.selectedYear)) state.selectedYear = "all";
+
+    if (!preserveOpen) {
+      state.openGroups.clear();
+      state.allGroupsExpanded = false;
+      if (state.trips.length > 0) {
+        const latest = state.trips[state.trips.length - 1];
+        state.openGroups.add(`day:${D.formatDateIso(latest.startDt)}`);
+      }
+    }
+
+    closeCategoryMenu();
+    renderAll();
+  }
+
+  async function runGitHubSync(silent) {
+    const cfg = {
+      repo: $("cfgRepo").value.trim() || D.DEFAULT_REPO_CFG.repo,
+      path: $("cfgPath").value.trim() || D.DEFAULT_REPO_CFG.path,
+      branch: $("cfgBranch").value.trim() || D.DEFAULT_REPO_CFG.branch,
+      rememberToken: $("cfgRememberToken").checked
+    };
+    const token = $("cfgToken").value.trim();
+
+    D.saveRepoCfg(cfg);
+    D.saveToken(token, cfg.rememberToken);
+
+    if (!token) {
+      if (!silent) {
+        $("syncModalStatus").textContent = "Bitte Fine-Grained PAT eingeben.";
+        showBanner("Bitte gib deinen GitHub Fine-Grained PAT im HA Sync Dialog ein.", "error");
+      }
+      return false;
+    }
+
+    setSyncDot("busy");
+    $("syncModalStatus").textContent = "Synchronisiere CSV von GitHub…";
+
+    try {
+      const csvText = await D.fetchGitHubCsv(cfg, token);
+      // Optional private aliases.json sync from private repo
+      const remoteAliases = await D.fetchPrivateAliasesJson(cfg, token);
+      if (Array.isArray(remoteAliases) && remoteAliases.length > 0) {
+        const localAliases = D.loadCustomAliases(false);
+        const byId = new Map();
+        remoteAliases.forEach((a) => byId.set(a.id || `${a.name}:${a.lat}:${a.lon}`, a));
+        localAliases.forEach((a) => byId.set(a.id || `${a.name}:${a.lat}:${a.lon}`, a));
+        D.saveCustomAliases(Array.from(byId.values()), false);
+      }
+
+      state.rawRealCsv = csvText;
+
+      // Optional private driverslog-config.json -> auto-sync Zaptec without requiring a second password!
+      const privRes = await D.fetchPrivateDriversLogConfig(cfg, token);
+      let zapUrl = D.loadZaptecCfg().url;
+      let zapPwd = D.loadZaptecPassword();
+      let zapUserFilter = D.loadZaptecCfg().userFilter;
+      let zapSourceNote = "";
+      if (privRes && privRes.ok && privRes.config) {
+        const privCfg = privRes.config;
+        if (privCfg.zaptecUrl) zapUrl = String(privCfg.zaptecUrl).trim();
+        if (privCfg.zaptecPassword) {
+          zapPwd = String(privCfg.zaptecPassword).trim();
+          zapSourceNote = "via driverslog-config.json";
+        }
+        if (typeof privCfg.zaptecUserFilter === "string") zapUserFilter = privCfg.zaptecUserFilter.trim();
+        D.saveZaptecCfg({ url: zapUrl, userFilter: zapUserFilter, rememberPassword: D.loadZaptecCfg().rememberPassword !== false });
+      }
+      let zapErrMsg = "";
+      if (zapUrl && zapPwd) {
+        try {
+          state.realZaptecSessions = await D.fetchZaptecSessions(zapUrl, zapPwd, zapUserFilter);
+        } catch (zErr) {
+          zapErrMsg = zErr.message;
+        }
+      }
+
+      state.dataSource = "real";
+      localStorage.setItem(D.STORAGE_KEYS.dataSource, "real");
+      setSyncDot("ok");
+      loadActiveDataset(false);
+      const count = state.trips.length;
+      const nowStr = D.formatTime(new Date());
+      const zapNote = state.realZaptecSessions.length > 0 ? ` • ${state.realZaptecSessions.length} Zaptec-Sitzungen` : "";
+      $("syncModalStatus").textContent = `Synchronisiert um ${nowStr} (${count} Fahrten${zapNote}).`;
+      if (zapErrMsg) {
+        $("zaptecSyncStatus").textContent = `Zaptec-Fehler${zapSourceNote ? ` (${zapSourceNote})` : ""}: ${zapErrMsg}`;
+      } else {
+        updateZaptecStatusText(zapSourceNote);
+      }
+      if (!silent) {
+        showBanner(`GitHub Sync erfolgreich: ${count} Fahrten geladen${zapNote}.`, "success");
+      }
+      return true;
+    } catch (err) {
+      setSyncDot("err");
+      $("syncModalStatus").textContent = `Fehler: ${err.message}`;
+      if (!silent) {
+        showBanner(`GitHub Sync fehlgeschlagen: ${err.message}`, "error");
+      }
+      return false;
+    }
+  }
+
+  /* ---------- Render Header & Banners ---------- */
+  function renderHeader() {
+    const toggleBtn = $("toggleClassBtn");
+    toggleBtn.classList.toggle("active", state.classEnabled);
+    toggleBtn.setAttribute("aria-pressed", String(state.classEnabled));
+
+    $("srcRealBtn").classList.toggle("active", !isDemo());
+    $("srcDemoBtn").classList.toggle("active", isDemo());
+
+    $("tabLogbookBtn").classList.toggle("active", state.activeTab === "logbook");
+    $("tabStatsBtn").classList.toggle("active", state.activeTab === "stats");
+    $("tabLogbook").classList.toggle("hidden", state.activeTab !== "logbook");
+    $("tabStats").classList.toggle("hidden", state.activeTab !== "stats");
+
+    $("demoBannerLogbook").classList.toggle("hidden", !isDemo());
+    $("demoBannerStats").classList.toggle("hidden", !isDemo());
+
+    // Header Zaptec Connection Pill
+    const zPill = $("zaptecHeaderPill");
+    const zDot = $("zaptecHeaderDot");
+    const zLabel = $("zaptecHeaderLabel");
+    if (isDemo()) {
+      zPill.className = "zaptec-status-pill demo";
+      zDot.className = "sync-dot ok";
+      zLabel.textContent = `Zaptec Demo (${state.zaptecSessions.length})`;
+      zPill.title = "Demo-Modus: fiktive Zaptec-Sitzungen aktiv";
+    } else if (state.realZaptecSessions.length > 0) {
+      zPill.className = "zaptec-status-pill connected";
+      zDot.className = "sync-dot ok";
+      zLabel.textContent = `Zaptec (${state.realZaptecSessions.length})`;
+      const zMeta = D.readJson(D.STORAGE_KEYS.zaptecMeta, null);
+      zPill.title = zMeta && zMeta.syncedAt
+        ? `Zaptec verbunden • Stand ${D.formatDateCH(new Date(zMeta.syncedAt))} ${D.formatTime(new Date(zMeta.syncedAt))}`
+        : "Zaptec verbunden";
+    } else {
+      zPill.className = "zaptec-status-pill";
+      zDot.className = "sync-dot";
+      zLabel.textContent = "Zaptec aus";
+      zPill.title = "Zaptec noch nicht verbunden — klicken zum Einrichten";
+    }
+
+    if (state.trips.length === 0) {
+      $("headerSubline").textContent = !isDemo()
+        ? "Noch keine echten CSV-Daten geladen — öffne HA Sync"
+        : "Keine Fahrten vorhanden";
+      return;
+    }
+
+    const latest = state.trips[state.trips.length - 1];
+    const odo = latest.endKm !== null ? `${D.formatSwissInt(latest.endKm)} km` : "–";
+    const srcTag = isDemo() ? "Demo-Modus" : "Echte Daten";
+    $("headerSubline").textContent = `${srcTag} • ${state.trips.length} Fahrten • Stand ${D.formatDateCH(latest.startDt)} • ${odo}`;
+  }
+
+  /* ---------- Render Tab 1: KPIs & Classification ---------- */
+  function renderLogbookKpis(trips) {
+    const stats = calcWeightedStats(trips);
+    const first = trips[0];
+    const last = trips[trips.length - 1];
+
+    $("kpiDist").textContent = `${D.formatSwissDecimal(stats.totalKm, 1)} km`;
+    $("kpiDistSub").textContent = (first && last && first.startKm !== null && last.endKm !== null)
+      ? `${D.formatSwissInt(first.startKm)} → ${D.formatSwissInt(last.endKm)} km`
+      : "–";
+
+    $("kpiCons").textContent = stats.avgCons !== null ? `${D.formatSwissDecimal(stats.avgCons, 1)} kWh/100km` : "–";
+    $("kpiConsSub").textContent = stats.totalEnergy > 0
+      ? `Gesamtenergie: ${D.formatSwissDecimal(stats.totalEnergy, 1)} kWh`
+      : "Keine Verbrauchsdaten";
+
+    $("kpiTrips").textContent = `${stats.count} • ${D.formatDurationMin(stats.totalMin)}`;
+    $("kpiTripsSub").textContent = stats.count > 0
+      ? `Ø ${D.formatSwissDecimal(stats.totalKm / stats.count, 1)} km / Fahrt`
+      : "–";
+
+    const visibleIds = new Set(trips.map((t) => t.id));
+    const visibleCharges = state.chargingEvents.filter((c) => visibleIds.has(c.beforeTripId));
+    const pricedCharges = visibleCharges.filter((c) => c.costInfo && c.costInfo.costChf !== null);
+    const totalChf = pricedCharges.reduce((acc, c) => acc + c.costInfo.costChf, 0);
+    $("kpiCharges").textContent = pricedCharges.length > 0
+      ? `${visibleCharges.length} • CHF ${D.formatSwissDecimal(totalChf, 2)}`
+      : String(visibleCharges.length);
+    if (last && (last.rangeEnd !== null || last.socEnd !== null)) {
+      const rPart = last.rangeEnd !== null ? `${Math.round(last.rangeEnd)} km` : "–";
+      const sPart = last.socEnd !== null ? `${Math.round(last.socEnd)}% SoC` : "";
+      $("kpiChargesSub").textContent = `Aktuell: ${rPart}${sPart ? " • " + sPart : ""}`;
+    } else {
+      $("kpiChargesSub").textContent = "Automatisch erkannt";
+    }
+  }
+
+  function renderClassificationPanel() {
+    const panel = $("classificationPanel");
+    panel.classList.toggle("hidden", !state.classEnabled);
+    if (!state.classEnabled) return;
+
+    // Base trips respect active year/month filter so category breakdown matches visible period
+    const periodTrips = state.trips.filter((t) => {
+      if (state.selectedYear !== "all" && getTripYearKey(t) !== state.selectedYear) return false;
+      if (state.selectedMonth !== "all" && getTripMonthKey(t) !== state.selectedMonth) return false;
+      return true;
+    });
+
+    const totals = { geschaeftlich: { km: 0, n: 0 }, arbeitsweg: { km: 0, n: 0 }, privat: { km: 0, n: 0 }, offen: { km: 0, n: 0 } };
+    let grandKm = 0;
+    for (const t of periodTrips) {
+      const cat = getTripMeta(t.id).category;
+      const bucket = totals[cat] || totals.offen;
+      bucket.km += t.distKm || 0;
+      bucket.n += 1;
+      grandKm += t.distKm || 0;
+    }
+
+    $("classBar").innerHTML = CATEGORIES.map((c) => {
+      const pct = grandKm > 0 ? (totals[c.key].km / grandKm) * 100 : 0;
+      return `<div class="class-bar-seg" style="width:${pct.toFixed(2)}%; background:${c.color};" title="${c.label}: ${pct.toFixed(1)}%"></div>`;
+    }).join("");
+
+    $("classTiles").innerHTML = CATEGORIES.map((c) => {
+      const b = totals[c.key];
+      const pct = grandKm > 0 ? (b.km / grandKm) * 100 : 0;
+      const active = state.filterCategory === c.key ? " active" : "";
+      return `
+        <button class="class-tile${active}" type="button" data-cat-filter="${c.key}">
+          <div class="class-tile-head">
+            <span class="cat-dot" style="background:${c.color}"></span>
+            <span>${c.label}</span>
+          </div>
+          <div class="class-tile-val tabular">${D.formatSwissDecimal(b.km, 1)} km</div>
+          <div class="class-tile-sub tabular">${pct.toFixed(1)}% • ${b.n} Fahrten</div>
+        </button>
+      `;
+    }).join("");
+  }
+
+  /* ---------- Floating Category Dropdown Menu (Punkt 2) ---------- */
+  function openCategoryMenu(tripId, anchorBtn) {
+    const pop = $("catMenuPopover");
+    if (state.activeCatMenuTripId === tripId && !pop.classList.contains("hidden")) {
+      closeCategoryMenu();
+      return;
+    }
+    state.activeCatMenuTripId = tripId;
+    const current = getTripMeta(tripId).category;
+
+    pop.innerHTML = CATEGORIES.map((c) => `
+      <button class="cat-menu-item${c.key === current ? " active" : ""}" type="button" role="menuitem" data-select-cat="${c.key}">
+        <span class="cat-menu-left">
+          <span class="cat-dot" style="background:${c.color}"></span>
+          <span>${c.label}</span>
+        </span>
+        <span style="color:var(--accent-bright); font-size:12px;">${c.key === current ? "✓" : ""}</span>
+      </button>
+    `).join("");
+
+    pop.classList.remove("hidden");
+    const rect = anchorBtn.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    let top = rect.bottom + 6;
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, rect.top - popRect.height - 6);
+    }
+    let left = rect.left;
+    if (left + popRect.width > window.innerWidth - 12) {
+      left = Math.max(12, window.innerWidth - popRect.width - 12);
+    }
+    pop.style.top = `${top}px`;
+    pop.style.left = `${left}px`;
+  }
+
+  function closeCategoryMenu() {
+    state.activeCatMenuTripId = null;
+    const pop = $("catMenuPopover");
+    if (pop) pop.classList.add("hidden");
+  }
+
+  /* ---------- Contextual Month / Year Filter Strip (Punkt 3) ---------- */
+  function renderPeriodSubFilter() {
+    const strip = $("periodSubFilter");
+    const showMonths = state.hierarchyView === "months" || state.selectedMonth !== "all";
+    const showYears = state.hierarchyView === "years" || state.selectedYear !== "all";
+
+    if ((!showMonths && !showYears) || state.trips.length === 0) {
+      strip.classList.add("hidden");
+      strip.innerHTML = "";
+      return;
+    }
+
+    const parts = [];
+    if (showYears) {
+      const years = buildYearsList(state.trips);
+      parts.push(`<span class="subfilter-label">Jahr filtern:</span>`);
+      parts.push(`<button class="filter-pill${state.selectedYear === "all" ? " active" : ""}" type="button" data-select-year="all">Alle Jahre</button>`);
+      years.forEach((y) => {
+        parts.push(`<button class="filter-pill${state.selectedYear === y.yearKey ? " active" : ""}" type="button" data-select-year="${y.yearKey}">${y.yearKey} (${y.trips.length})</button>`);
+      });
+    }
+
+    if (showMonths) {
+      const baseTrips = state.selectedYear === "all"
+        ? state.trips
+        : state.trips.filter((t) => getTripYearKey(t) === state.selectedYear);
+      const months = buildMonthsList(baseTrips);
+      if (parts.length > 0) parts.push(`<span style="width:1px; height:18px; background:var(--border); margin:0 4px;"></span>`);
+      parts.push(`<span class="subfilter-label">Monat filtern:</span>`);
+      parts.push(`<button class="filter-pill${state.selectedMonth === "all" ? " active" : ""}" type="button" data-select-month="all">Alle Monate</button>`);
+      months.forEach((m) => {
+        parts.push(`<button class="filter-pill${state.selectedMonth === m.monthKey ? " active" : ""}" type="button" data-select-month="${m.monthKey}">${D.formatMonthShort(m.year, m.monthIdx)}</button>`);
+      });
+    }
+
+    strip.innerHTML = parts.join("");
+    strip.classList.remove("hidden");
+  }
+
+  /* ---------- 4-Tier Collapsible Chronology (Year -> Month -> Week -> Day -> Trip) ---------- */
+  function renderMetricGrid(distKm, avgCons, includeChevron) {
+    const kmTxt = `${D.formatSwissDecimal(distKm, 1)} km`;
+    const consTxt = avgCons !== null ? `${D.formatSwissDecimal(avgCons, 1)} kWh/100km` : "– kWh/100km";
+    const consCls = avgCons !== null ? "metric-cons tabular" : "metric-cons muted tabular";
+    return `
+      <div class="metric-grid">
+        <span class="metric-km tabular">${kmTxt}</span>
+        <span class="${consCls}">${consTxt}</span>
+        ${includeChevron ? chevronSvg() : `<span class="chevron" style="opacity:0.45; display:grid; place-items:center;">›</span>`}
+      </div>
+    `;
+  }
+
+  function renderChargeRow(ev) {
+    const coord = getEffectiveCoord(ev.rawLoc, ev.coord);
+    const loc = D.resolvePlaceSync(ev.rawLoc, coord, state.aliases, state.geoCache, isDemo()).label;
+    const socPart = ev.socFrom !== null && ev.socTo !== null
+      ? `${Math.round(ev.socFrom)}% → ${Math.round(ev.socTo)}% (+${Math.round(ev.socDelta)}%)`
+      : "SoC erhöht";
+
+    if (ev.costInfo) {
+      const c = ev.costInfo;
+      const isManual = c.source === "manual";
+      const badge = isManual
+        ? `<span class="charge-badge-manual">Manuell</span>`
+        : `<span class="charge-badge-zaptec">Zaptec</span>`;
+      const title = isManual ? esc(c.charger) : `Zaptec · ${esc(c.charger)}`;
+      const details = [
+        socPart,
+        c.avgKw ? `${D.formatSwissDecimal(c.avgKw, 1)} kW` : "",
+        c.durationMin ? D.formatDurationMin(c.durationMin) : "",
+        c.priceRpKwh ? `${D.formatSwissDecimal(c.priceRpKwh, 1)} Rp./kWh` : "",
+        c.lossPct !== null ? `Ladeverlust ${D.formatSwissDecimal(c.lossPct, 1)}%` : ""
+      ].filter(Boolean).join(" • ");
+      return `
+        <div class="charge-row">
+          <div class="charge-left">
+            <div class="charge-icon" aria-hidden="true">⚡</div>
+            <div style="min-width:0;">
+              <div class="charge-title">${title}${badge}</div>
+              <div class="charge-sub">${details}</div>
+            </div>
+          </div>
+          <div class="charge-actions-right">
+            <div class="charge-right tabular">
+              <span>${c.energyKwh !== null ? `+${D.formatSwissDecimal(c.energyKwh, 1)} kWh` : ""}</span>
+              ${c.costChf !== null ? `<span class="charge-cost-pill">CHF ${D.formatSwissDecimal(c.costChf, 2)}</span>` : ""}
+            </div>
+            <button class="btn btn-sm" type="button" data-edit-charge="${esc(ev.id)}" title="Ladekosten bearbeiten">✎</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const kwhPart = ev.estKwh !== null ? `+${D.formatSwissDecimal(ev.estKwh, 1)} kWh` : "";
+    const rangePart = ev.rangeDelta !== null && ev.rangeDelta > 0 ? `• +${ev.rangeDelta} km Reichweite` : "";
+    const hasAnyZaptec = state.zaptecSessions.length > 0;
+    return `
+      <div class="charge-row">
+        <div class="charge-left">
+          <div class="charge-icon" aria-hidden="true">⚡</div>
+          <div style="min-width:0;">
+            <div class="charge-title">${hasAnyZaptec ? "Externer Ladevorgang erkannt" : "Ladevorgang erkannt"}</div>
+            <div class="charge-sub">${esc(loc)} • ${socPart} ${rangePart}</div>
+          </div>
+        </div>
+        <div class="charge-actions-right">
+          <div class="charge-right tabular"><span>${kwhPart || `+${ev.rangeDelta || 0} km`}</span></div>
+          <button class="btn btn-soft btn-sm" type="button" data-edit-charge="${esc(ev.id)}">+ Kosten</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTripRow(trip, chargeBefore) {
+    const places = resolveTripPlaces(trip);
+    const meta = getTripMeta(trip.id);
+    const catInfo = getCategoryInfo(meta.category);
+    const odoStr = (trip.startKm !== null && trip.endKm !== null)
+      ? `${D.formatSwissInt(trip.startKm)} → ${D.formatSwissInt(trip.endKm)} km`
+      : "";
+    const socStr = (trip.socStart !== null && trip.socEnd !== null)
+      ? `${Math.round(trip.socStart)}% → ${Math.round(trip.socEnd)}%`
+      : "";
+
+    const preBadge = trip.precond.active
+      ? (trip.precond.mode === "timer"
+        ? `<span class="badge-precond timer">🕒 ${esc(trip.precond.short)}</span>`
+        : `<span class="badge-precond">❄️ ${esc(trip.precond.short)}</span>`)
+      : "";
+
+    const chainBadge = state.classEnabled && meta.chained
+      ? `<span class="badge-chain">🔗 Verkettet</span>`
+      : "";
+
+    const catPill = state.classEnabled
+      ? `<button class="cat-pill ${meta.category}" type="button" data-open-cat-menu="${trip.id}" aria-haspopup="menu" title="Kategorie wählen">
+           <span class="cat-dot" style="background:${catInfo.color}; width:6px; height:6px;"></span>
+           <span>${catInfo.label}</span>
+           <span style="opacity:0.75; font-size:9.5px; margin-left:1px;">▾</span>
+         </button>`
+      : "";
+
+    const noteLine = state.classEnabled && (meta.partner || meta.cause || meta.note)
+      ? `<div class="trip-note-preview">${esc([meta.partner, meta.cause, meta.note].filter(Boolean).join(" • "))}</div>`
+      : "";
+
+    return `
+      ${chargeBefore ? renderChargeRow(chargeBefore) : ""}
+      <div class="trip-row" data-trip-id="${trip.id}" role="button" tabindex="0">
+        <div class="trip-left">
+          <div class="trip-top-meta tabular">
+            <span class="trip-num">#${trip.tripNumber}</span>
+            <span>${D.formatTime(trip.startDt)} → ${D.formatTime(trip.endDt)}</span>
+            ${trip.durationMin ? `<span>(${D.formatDurationMin(trip.durationMin)})</span>` : ""}
+            ${odoStr ? `<span>• ${odoStr}</span>` : ""}
+            ${socStr ? `<span class="trip-soc">• ${socStr}</span>` : ""}
+            ${preBadge}
+            ${catPill}
+            ${chainBadge}
+          </div>
+          <div class="trip-route">
+            <span>${esc(places.startLabel)}</span>
+            <span class="trip-arrow">→</span>
+            <span>${esc(places.endLabel)}</span>
+          </div>
+          ${noteLine}
+        </div>
+        ${renderMetricGrid(trip.distKm, trip.displayCons, false)}
+      </div>
+    `;
+  }
+
+  function renderDayCard(dayObj, chargeByBeforeTripId) {
+    const key = `day:${dayObj.dateKey}`;
+    const isOpen = state.openGroups.has(key);
+    const stats = calcWeightedStats(dayObj.trips);
+    const dateObj = dayObj.trips[0].startDt;
+    const title = `${D.formatWeekdayShort(dateObj)}, ${D.formatDateCH(dateObj)}`;
+    const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+    const sortedDayTrips = dayObj.trips.slice().sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
+
+    return `
+      <div class="group-card level-day${isOpen ? " open" : ""}">
+        <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
+          <div class="group-left">
+            <span class="level-badge day">Tag</span>
+            <span class="group-title">${title}</span>
+            <span class="group-meta tabular">• ${tripCountLabel}</span>
+          </div>
+          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+        </button>
+        ${isOpen ? `
+          <div class="group-body trips-nested">
+            ${sortedDayTrips.map((t) => renderTripRow(t, chargeByBeforeTripId.get(t.id))).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function renderWeekCard(weekObj, chargeByBeforeTripId) {
+    const key = `week:${weekObj.weekKey}`;
+    const isOpen = state.openGroups.has(key);
+    const stats = calcWeightedStats(weekObj.trips);
+    const title = `KW ${weekObj.kw} • ${D.getWeekRangeLabel(weekObj.monday)}`;
+    const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+
+    return `
+      <div class="group-card level-week${isOpen ? " open" : ""}">
+        <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
+          <div class="group-left">
+            <span class="level-badge week">KW ${weekObj.kw}</span>
+            <span class="group-title">${title}</span>
+            <span class="group-meta tabular">• ${tripCountLabel}</span>
+          </div>
+          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+        </button>
+        ${isOpen ? `
+          <div class="group-body nested">
+            ${weekObj.days.map((d) => renderDayCard(d, chargeByBeforeTripId)).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function renderMonthCard(monthObj, chargeByBeforeTripId) {
+    const key = `month:${monthObj.monthKey}`;
+    const isOpen = state.openGroups.has(key);
+    const stats = calcWeightedStats(monthObj.trips);
+    const title = D.formatMonthName(monthObj.year, monthObj.monthIdx);
+    const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+
+    return `
+      <div class="group-card level-month${isOpen ? " open" : ""}">
+        <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
+          <div class="group-left">
+            <span class="level-badge month">Monat</span>
+            <span class="group-title">${title}</span>
+            <span class="group-meta tabular">• ${tripCountLabel}</span>
+          </div>
+          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+        </button>
+        ${isOpen ? `
+          <div class="group-body nested">
+            ${monthObj.weeks.map((w) => renderWeekCard(w, chargeByBeforeTripId)).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function renderYearCard(yearObj, chargeByBeforeTripId) {
+    const key = `year:${yearObj.yearKey}`;
+    const isOpen = state.openGroups.has(key);
+    const stats = calcWeightedStats(yearObj.trips);
+    const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+
+    return `
+      <div class="group-card level-year${isOpen ? " open" : ""}">
+        <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
+          <div class="group-left">
+            <span class="level-badge year">Jahr</span>
+            <span class="group-title">${yearObj.yearKey}</span>
+            <span class="group-meta tabular">• ${tripCountLabel}</span>
+          </div>
+          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+        </button>
+        ${isOpen ? `
+          <div class="group-body nested">
+            ${yearObj.months.map((m) => renderMonthCard(m, chargeByBeforeTripId)).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function buildDaysList(trips) {
+    const map = new Map();
+    for (const t of trips) {
+      const dk = D.formatDateIso(t.startDt);
+      if (!map.has(dk)) map.set(dk, { dateKey: dk, trips: [] });
+      map.get(dk).trips.push(t);
+    }
+    return Array.from(map.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  }
+
+  function buildWeeksList(trips) {
+    const map = new Map();
+    for (const t of trips) {
+      const monday = D.getMonday(t.startDt);
+      const wkKey = D.formatDateIso(monday);
+      if (!map.has(wkKey)) {
+        map.set(wkKey, { weekKey: wkKey, monday, kw: D.getIsoWeekNumber(monday), trips: [] });
+      }
+      map.get(wkKey).trips.push(t);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+      .map((w) => Object.assign(w, { days: buildDaysList(w.trips) }));
+  }
+
+  function buildMonthsList(trips) {
+    const map = new Map();
+    for (const t of trips) {
+      const y = t.startDt.getFullYear();
+      const m = t.startDt.getMonth();
+      const mk = `${y}-${String(m + 1).padStart(2, "0")}`;
+      if (!map.has(mk)) map.set(mk, { monthKey: mk, year: y, monthIdx: m, trips: [] });
+      map.get(mk).trips.push(t);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+      .map((mo) => Object.assign(mo, { weeks: buildWeeksList(mo.trips) }));
+  }
+
+  function buildYearsList(trips) {
+    const map = new Map();
+    for (const t of trips) {
+      const yk = String(t.startDt.getFullYear());
+      if (!map.has(yk)) map.set(yk, { yearKey: yk, year: t.startDt.getFullYear(), trips: [] });
+      map.get(yk).trips.push(t);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.yearKey.localeCompare(a.yearKey))
+      .map((yr) => Object.assign(yr, { months: buildMonthsList(yr.trips) }));
+  }
+
+  function renderTimeline(filteredTrips) {
+    const container = $("timelineContainer");
+    $("visibleCountLabel").textContent = `${filteredTrips.length} von ${state.trips.length} Fahrten`;
+
+    document.querySelectorAll("#hierarchyPills .filter-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === state.hierarchyView);
+    });
+    $("toggleAllGroupsBtn").textContent = state.allGroupsExpanded ? "Alle einklappen" : "Alle ausklappen";
+    renderPeriodSubFilter();
+
+    if (filteredTrips.length === 0) {
+      if (!isDemo() && state.trips.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div style="font-size:15px; font-weight:600; color:#fff;">Noch keine echten CSV-Daten geladen</div>
+            <div style="max-width:420px; font-size:13px;">Verbinde dich über <strong>HA Sync</strong> mit deinem privaten GitHub-Repo <code>pasci01-cpu/fahrtenbuch-data</code> oder wechsle oben auf <strong>Demo 2026</strong>.</div>
+            <div class="form-actions">
+              <button class="btn btn-accent" type="button" id="emptyOpenSyncBtn">HA Sync öffnen</button>
+              <button class="btn" type="button" id="emptySwitchDemoBtn">Demo 2026 ansehen</button>
+            </div>
+          </div>
+        `;
+        const sBtn = $("emptyOpenSyncBtn");
+        if (sBtn) sBtn.onclick = openSyncModal;
+        const dBtn = $("emptySwitchDemoBtn");
+        if (dBtn) dBtn.onclick = () => switchDataSource("demo");
+      } else {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div style="font-size:15px; font-weight:600; color:#fff;">Keine Fahrten für die aktuellen Filter gefunden</div>
+            <button class="btn btn-sm" type="button" id="emptyResetFiltersBtn">Filter zurücksetzen</button>
+          </div>
+        `;
+        const rBtn = $("emptyResetFiltersBtn");
+        if (rBtn) rBtn.onclick = clearFilters;
+      }
+      return;
+    }
+
+    const chargeByBefore = new Map();
+    state.chargingEvents.forEach((ev) => chargeByBefore.set(ev.beforeTripId, ev));
+
+    if (state.hierarchyView === "days") {
+      container.innerHTML = buildDaysList(filteredTrips).map((d) => renderDayCard(d, chargeByBefore)).join("");
+      return;
+    }
+    if (state.hierarchyView === "weeks") {
+      container.innerHTML = buildWeeksList(filteredTrips).map((w) => renderWeekCard(w, chargeByBefore)).join("");
+      return;
+    }
+    if (state.hierarchyView === "months") {
+      container.innerHTML = buildMonthsList(filteredTrips).map((m) => renderMonthCard(m, chargeByBefore)).join("");
+      return;
+    }
+    if (state.hierarchyView === "years") {
+      container.innerHTML = buildYearsList(filteredTrips).map((y) => renderYearCard(y, chargeByBefore)).join("");
+      return;
+    }
+
+    // Default "Alle" — 4-tier collapsible hierarchy (Monday week start):
+    // 1) Current week (Mon–Sun) -> individual Day cards
+    // 2) Earlier weeks in current month -> Week cards (KW)
+    // 3) Earlier months in current year -> Month cards
+    // 4) Earlier years -> collapsible Year cards
+    const refTrip = filteredTrips[filteredTrips.length - 1];
+    const refDate = refTrip.startDt;
+    const currentWeekMonday = D.getMonday(refDate);
+    const currentWeekKey = D.formatDateIso(currentWeekMonday);
+    const currentMonthKey = getTripMonthKey(refTrip);
+    const currentYearKey = getTripYearKey(refTrip);
+
+    const currentWeekTrips = [];
+    const earlierSameMonthTrips = [];
+    const earlierSameYearTrips = [];
+    const earlierYearsTrips = [];
+
+    for (const t of filteredTrips) {
+      const mondayKey = D.formatDateIso(D.getMonday(t.startDt));
+      const monthKey = getTripMonthKey(t);
+      const yearKey = getTripYearKey(t);
+      if (mondayKey === currentWeekKey) {
+        currentWeekTrips.push(t);
+      } else if (monthKey === currentMonthKey) {
+        earlierSameMonthTrips.push(t);
+      } else if (yearKey === currentYearKey) {
+        earlierSameYearTrips.push(t);
+      } else {
+        earlierYearsTrips.push(t);
+      }
+    }
+
+    const parts = [];
+    if (currentWeekTrips.length > 0) {
+      parts.push(`<div class="section-title" style="padding:2px 4px;">Aktuelle Woche (KW ${D.getIsoWeekNumber(currentWeekMonday)})</div>`);
+      buildDaysList(currentWeekTrips).forEach((d) => parts.push(renderDayCard(d, chargeByBefore)));
+    }
+    if (earlierSameMonthTrips.length > 0) {
+      parts.push(`<div class="section-title" style="padding:8px 4px 2px;">Frühere Wochen im ${D.formatMonthName(refDate.getFullYear(), refDate.getMonth())}</div>`);
+      buildWeeksList(earlierSameMonthTrips).forEach((w) => parts.push(renderWeekCard(w, chargeByBefore)));
+    }
+    if (earlierSameYearTrips.length > 0) {
+      parts.push(`<div class="section-title" style="padding:8px 4px 2px;">Frühere Monate ${currentYearKey}</div>`);
+      buildMonthsList(earlierSameYearTrips).forEach((m) => parts.push(renderMonthCard(m, chargeByBefore)));
+    }
+    if (earlierYearsTrips.length > 0) {
+      parts.push(`<div class="section-title" style="padding:8px 4px 2px;">Frühere Jahre</div>`);
+      buildYearsList(earlierYearsTrips).forEach((y) => parts.push(renderYearCard(y, chargeByBefore)));
+    }
+
+    container.innerHTML = parts.join("");
+  }
+
+  /* ---------- Trip Detail Modal ---------- */
+  function renderEndpointRow(which, tagLabel, label, info, coord, rawText) {
+    const isAlias = info && info.source === "alias";
+    const radiusTxt = isAlias && info.alias ? ` · ${info.alias.radiusM || 250} m` : "";
+    const badge = isAlias ? `<span class="alias-badge">✓ Alias${radiusTxt}</span>` : "";
+    const btnCls = isAlias ? "btn btn-soft btn-sm" : "btn btn-sm";
+    const btnTxt = isAlias ? "Alias bearbeiten" : "+ Alias erstellen";
+    const canEdit = Boolean(coord) || Boolean(rawText);
+
+    return `
+      <div class="endpoint-row${isAlias ? " is-alias" : ""}">
+        <div class="endpoint-info">
+          <div class="endpoint-tag">${tagLabel}${badge}</div>
+          <div class="endpoint-name">${esc(label)}</div>
+          <div class="endpoint-coord tabular">${coord ? `${coord.lat.toFixed(5)}, ${coord.lon.toFixed(5)}` : esc(rawText || "–")}</div>
+        </div>
+        ${canEdit ? `<button class="${btnCls}" type="button" data-edit-alias="${which}">${btnTxt}</button>` : ""}
+      </div>
+      <div id="aliasEditor${which === "start" ? "Start" : "End"}" class="alias-editor hidden"></div>
+    `;
+  }
+
+  function openTripDetail(tripId) {
+    const trip = state.trips.find((t) => t.id === tripId);
+    if (!trip) return;
+    closeCategoryMenu();
+    state.activeDetailTripId = tripId;
+    state.detailRouteCoords = null;
+    state.pickingTurnaround = false;
+
+    const places = resolveTripPlaces(trip);
+    const meta = getTripMeta(trip.id);
+    const startCoord = places.startCoord;
+    const endCoord = places.endCoord;
+    const roundTrip = D.isRoundTrip(trip);
+    const hasTrack = Array.isArray(trip.trackPoints) && trip.trackPoints.length >= 2;
+
+    $("detailModalTitle").textContent = `Fahrt #${trip.tripNumber} • ${D.formatWeekdayShort(trip.startDt)}, ${D.formatDateCH(trip.startDt)}`;
+    $("detailModalSubtitle").textContent = `${D.formatTime(trip.startDt)} → ${D.formatTime(trip.endDt)} (${D.formatDurationMin(trip.durationMin)}${trip.hasExactDrivenTime ? " · Bordcomputer" : ""}) • ${D.formatSwissDecimal(trip.distKm, 1)} km`;
+
+    let gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(places.endLabel)}`;
+    if (startCoord && endCoord) {
+      const wp = meta.turnaroundCoord ? `&waypoints=${meta.turnaroundCoord.lat},${meta.turnaroundCoord.lon}` : "";
+      gmapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${startCoord.lat},${startCoord.lon}&destination=${endCoord.lat},${endCoord.lon}${wp}&travelmode=driving`;
+    }
+
+    const weatherInfo = D.describeWeather(trip.weatherRaw, null);
+    const tempDisplay = trip.hasValidCsvTemp
+      ? (trip.ambientTempStart !== null && trip.ambientTempEnd !== null && trip.ambientTempStart !== trip.ambientTempEnd
+        ? `${D.formatSwissDecimal(trip.ambientTempStart, 1)}°C → ${D.formatSwissDecimal(trip.ambientTempEnd, 1)}°C`
+        : `${D.formatSwissDecimal(trip.ambientTempStart ?? trip.ambientTempEnd, 1)}°C`)
+      : "Lade via Open-Meteo…";
+
+    const altDisplayStart = trip.altStart !== null ? `${Math.round(trip.altStart)} m` : "–";
+    const altDisplayEnd = trip.altEnd !== null ? `${Math.round(trip.altEnd)} m` : "–";
+    const altDisplayDiff = trip.altDiff !== null ? `${trip.altDiff >= 0 ? "+" : ""}${Math.round(trip.altDiff)} m` : "–";
+
+    const battSub = trip.hasValidBattTemp
+      ? `Batterie: ${Math.round(trip.battTempStart ?? trip.battTempEnd)}°C → ${Math.round(trip.battTempEnd ?? trip.battTempStart)}°C`
+      : "Komfortstatus";
+
+    $("detailModalBody").innerHTML = `
+      <!-- Map -->
+      <div class="map-shell">
+        <div id="detailMap"></div>
+        <div class="map-overlay-top">
+          <span id="mapRouteBadge" class="map-badge tabular">${D.formatSwissDecimal(trip.distKm, 1)} km • ${D.formatDurationMin(trip.durationMin)}${hasTrack ? ` • Track (${trip.trackPoints.length} Pkt)` : ""}</span>
+        </div>
+        <div class="map-overlay-bottom">
+          <button id="toggleMapStyleBtn" class="btn btn-sm" type="button">${state.detailMapTileMode === "dark" ? "OSM Hell" : "Dark Map"}</button>
+          <a class="btn btn-accent btn-sm" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Google Maps ↗</a>
+        </div>
+      </div>
+
+      <!-- Start / Ziel + GPS Alias Editor (Punkt 4) -->
+      <div class="detail-section">
+        <h3 class="section-title">Route &amp; GPS-Aliase</h3>
+        <div class="endpoint-list">
+          ${renderEndpointRow("start", "Startort", places.startLabel, places.startInfo, startCoord, trip.startRaw)}
+          ${renderEndpointRow("end", "Zielort", places.endLabel, places.endInfo, endCoord, trip.endRaw)}
+        </div>
+      </div>
+
+      <!-- EV Energie & Reichweite -->
+      <div class="detail-section">
+        <h3 class="section-title">EV Energie &amp; Reichweite</h3>
+        <div class="detail-grid tabular">
+          <div class="stat-box">
+            <div class="stat-box-label">Bordcomputer (ab Start)</div>
+            <div class="stat-box-val accent">${trip.consBoardStart !== null ? `${D.formatSwissDecimal(trip.consBoardStart, 1)} kWh/100km` : "–"}</div>
+            <div class="stat-box-sub">${trip.consBoardReset !== null ? `Ab Reset: ${D.formatSwissDecimal(trip.consBoardReset, 1)} kWh/100km` : "–"}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-label">SoC-Verlauf &amp; Energie</div>
+            <div class="stat-box-val">${trip.socStart !== null && trip.socEnd !== null ? `${Math.round(trip.socStart)}% → ${Math.round(trip.socEnd)}%` : "–"}</div>
+            <div class="stat-box-sub">${trip.energySocKwh !== null ? `${D.formatSwissDecimal(trip.energySocKwh, 2)} kWh` : "–"}${trip.consSoc !== null ? ` (${D.formatSwissDecimal(trip.consSoc, 1)} kWh/100)` : ""}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-label">Restreichweite</div>
+            <div class="stat-box-val">${trip.rangeStart !== null && trip.rangeEnd !== null ? `${Math.round(trip.rangeStart)} → ${Math.round(trip.rangeEnd)} km` : "–"}</div>
+            <div class="stat-box-sub">${trip.rangeDiff !== null ? `Δ ${trip.rangeDiff >= 0 ? "+" : ""}${Math.round(trip.rangeDiff)} km` : "–"}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-label">Ø Tempo &amp; Kilometerstand</div>
+            <div class="stat-box-val">${trip.avgSpeed !== null ? `${Math.round(trip.avgSpeed)} km/h` : "–"}</div>
+            <div class="stat-box-sub">${trip.startKm !== null && trip.endKm !== null ? `${D.formatSwissInt(trip.startKm)} → ${D.formatSwissInt(trip.endKm)} km` : "–"}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Höhenprofil (Punkt 5) -->
+      <div class="detail-section">
+        <h3 class="section-title">
+          <span>Höhenprofil</span>
+          <span id="elevSummaryTag" class="tabular" style="font-weight:600; color:var(--text);">Start ${altDisplayStart} → Ziel ${altDisplayEnd} (${altDisplayDiff})</span>
+        </h3>
+        ${roundTrip && !hasTrack ? `
+          <div id="roundtripBox" class="roundtrip-hint">
+            <span>${meta.turnaroundCoord
+              ? "Wendepunkt manuell gesetzt – Route & Höhenprofil werden über Start → Wendepunkt → Ziel berechnet."
+              : `Rundfahrt (Start ≈ Ziel, ${D.formatSwissDecimal(trip.distKm, 1)} km) ohne gespeicherte Zwischenpunkte. Künftige Fahrten mit HA Track-Points zeigen das Profil automatisch.`
+            }</span>
+            <div class="form-actions">
+              <button id="pickTurnaroundBtn" class="btn btn-soft btn-sm" type="button">${meta.turnaroundCoord ? "Wendepunkt ändern" : "Wendepunkt auf Karte setzen"}</button>
+              ${meta.turnaroundCoord ? `<button id="clearTurnaroundBtn" class="btn btn-sm" type="button">Zurücksetzen</button>` : ""}
+            </div>
+          </div>
+        ` : ""}
+        <div id="elevChartBox" class="elev-chart-wrap">
+          <div class="kpi-sub">Lade Höhenprofil über Open-Meteo…</div>
+        </div>
+      </div>
+
+      <!-- Komfort & Wetter (Punkt 6: echte Open-Meteo Fallbacks, KEIN Reifendruck/Eco/12V) -->
+      <div class="detail-section">
+        <h3 class="section-title">Komfort &amp; Wetter</h3>
+        <div class="detail-grid tabular">
+          <div class="stat-box">
+            <div class="stat-box-label">Vorklimatisierung</div>
+            <div class="stat-box-val">${trip.precond.active ? `${trip.precond.mode === "timer" ? "🕒" : "❄️"} ${esc(trip.precond.label)}` : "Aus"}</div>
+            <div class="stat-box-sub">${battSub}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-label">Aussentemperatur</div>
+            <div id="detailTempVal" class="stat-box-val">${esc(tempDisplay)}</div>
+            <div id="detailTempSub" class="stat-box-sub">${trip.hasValidCsvTemp ? "Aus HA-Log" : "Open-Meteo Fallback"}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-label">Wetterlage</div>
+            <div id="detailWeatherVal" class="stat-box-val">${trip.weatherRaw ? `${weatherInfo.icon} ${esc(weatherInfo.label)}` : "Lade via Open-Meteo…"}</div>
+            <div id="detailWeatherSub" class="stat-box-sub">${trip.weatherRaw ? "Aus HA-Log" : "Open-Meteo Fallback"}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Klassifizierung & Notizen -->
+      <div class="detail-section">
+        <h3 class="section-title">
+          <span>Klassifizierung &amp; Notizen (lokal gespeichert)</span>
+          <span style="font-size:11px; color:var(--emerald); text-transform:none;">Ohne 7-Tage-Sperre</span>
+        </h3>
+        <div class="form-grid">
+          <div class="field">
+            <label for="metaCategory">Kategorie</label>
+            <select id="metaCategory" class="select">
+              ${CATEGORIES.map((c) => `<option value="${c.key}"${meta.category === c.key ? " selected" : ""}>${c.label}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="metaPartner">Geschäftspartner</label>
+            <input id="metaPartner" class="input" type="text" value="${esc(meta.partner)}" placeholder="z. B. Kunde / Firma" />
+          </div>
+          <div class="field">
+            <label for="metaCause">Anlass</label>
+            <input id="metaCause" class="input" type="text" value="${esc(meta.cause)}" placeholder="z. B. Kundenbesuch, Skitag" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="metaNote">Notiz</label>
+          <textarea id="metaNote" class="textarea" rows="2" placeholder="Optionale Bemerkungen zur Fahrt…">${esc(meta.note)}</textarea>
+        </div>
+        <label class="checkbox-row">
+          <input id="metaChained" type="checkbox"${meta.chained ? " checked" : ""} />
+          <span>Mit vorheriger Fahrt verketten (zusammenhängende Reise)</span>
+        </label>
+        <div class="form-actions">
+          <button id="saveTripMetaBtn" class="btn btn-accent btn-sm" type="button">Änderungen speichern</button>
+          <span id="saveTripMetaStatus" class="kpi-sub"></span>
+        </div>
+      </div>
+    `;
+
+    $("detailModal").classList.remove("hidden");
+    bindDetailModalEvents(trip, places);
+    initDetailMapAndEnrichment(trip, places);
+  }
+
+  function bindDetailModalEvents(trip, places) {
+    $("toggleMapStyleBtn").onclick = () => {
+      state.detailMapTileMode = state.detailMapTileMode === "dark" ? "osm" : "dark";
+      $("toggleMapStyleBtn").textContent = state.detailMapTileMode === "dark" ? "OSM Hell" : "Dark Map";
+      renderDetailMap(trip, places, state.detailRouteCoords);
+    };
+
+    const pickBtn = $("pickTurnaroundBtn");
+    if (pickBtn) {
+      pickBtn.onclick = () => {
+        state.pickingTurnaround = !state.pickingTurnaround;
+        pickBtn.textContent = state.pickingTurnaround ? "Klicke auf die Karte…" : "Wendepunkt auf Karte setzen";
+        const mapEl = $("detailMap");
+        if (mapEl) mapEl.style.cursor = state.pickingTurnaround ? "crosshair" : "";
+        if (state.pickingTurnaround) {
+          $("detailModalBody").scrollTo({ top: 0, behavior: "smooth" });
+        }
+      };
+    }
+
+    const clearTurnBtn = $("clearTurnaroundBtn");
+    if (clearTurnBtn) {
+      clearTurnBtn.onclick = () => {
+        setTripMeta(trip.id, { turnaroundCoord: null });
+        openTripDetail(trip.id);
+      };
+    }
+
+    $("detailModalBody").querySelectorAll("[data-edit-alias]").forEach((btn) => {
+      btn.onclick = () => {
+        const which = btn.dataset.editAlias;
+        const coord = which === "start" ? places.startCoord : places.endCoord;
+        const rawText = which === "start" ? trip.startRaw : trip.endRaw;
+        const info = which === "start" ? places.startInfo : places.endInfo;
+        const existingAlias = info && info.source === "alias" ? info.alias : null;
+        const currentLabel = existingAlias ? existingAlias.name : (which === "start" ? places.startLabel : places.endLabel);
+        const currentRadius = existingAlias ? (existingAlias.radiusM || 250) : 250;
+
+        const box = $(which === "start" ? "aliasEditorStart" : "aliasEditorEnd");
+        box.classList.remove("hidden");
+        box.innerHTML = `
+          <input class="input" type="text" data-alias-name value="${esc(currentLabel)}" placeholder="Ortsname (z. B. Zuhause, Büro)" />
+          <input class="input tabular" type="number" data-alias-radius value="${currentRadius}" min="50" max="2000" step="50" title="Radius in Metern" />
+          <button class="btn btn-accent btn-sm" type="button" data-alias-save>Speichern</button>
+          <button class="btn btn-sm" type="button" data-alias-cancel>Abbrechen</button>
+        `;
+        box.querySelector("[data-alias-cancel]").onclick = () => box.classList.add("hidden");
+        box.querySelector("[data-alias-save]").onclick = () => {
+          const name = box.querySelector("[data-alias-name]").value.trim();
+          const radiusM = Math.max(50, Number(box.querySelector("[data-alias-radius]").value) || 250);
+          if (!name) return;
+
+          if (existingAlias) {
+            existingAlias.name = name;
+            existingAlias.radiusM = radiusM;
+            D.saveCustomAliases(state.aliases, isDemo());
+          } else {
+            const newAlias = {
+              id: "user_" + Date.now().toString(36),
+              name,
+              lat: coord ? Number(coord.lat.toFixed(5)) : null,
+              lon: coord ? Number(coord.lon.toFixed(5)) : null,
+              radiusM,
+              textHints: !coord && rawText ? [rawText.trim().toLowerCase()] : undefined
+            };
+            if (coord) {
+              state.aliases = state.aliases.filter((a) =>
+                typeof a.lat !== "number" || D.haversineMeters(a.lat, a.lon, newAlias.lat, newAlias.lon) > 60
+              );
+            }
+            state.aliases.push(newAlias);
+            D.saveCustomAliases(state.aliases, isDemo());
+          }
+          renderAll();
+          openTripDetail(trip.id);
+        };
+      };
+    });
+
+    $("saveTripMetaBtn").onclick = () => {
+      setTripMeta(trip.id, {
+        category: $("metaCategory").value,
+        partner: $("metaPartner").value.trim(),
+        cause: $("metaCause").value.trim(),
+        note: $("metaNote").value.trim(),
+        chained: $("metaChained").checked
+      });
+      $("saveTripMetaStatus").textContent = "Gespeichert ✓";
+      renderAll();
+    };
+  }
+
+  function destroyDetailMap() {
+    if (state.detailMap) {
+      state.detailMap.remove();
+      state.detailMap = null;
+    }
+  }
+
+  function renderDetailMap(trip, places, routeCoords) {
+    const mapEl = $("detailMap");
+    if (!mapEl) return;
+    destroyDetailMap();
+
+    if (typeof window.L === "undefined") {
+      mapEl.innerHTML = `<div style="height:100%; display:grid; place-items:center; color:var(--text-muted); font-size:13px;">Karte offline (Leaflet nicht geladen)</div>`;
+      return;
+    }
+
+    const start = places.startCoord;
+    const end = places.endCoord;
+    const meta = getTripMeta(trip.id);
+    const center = start ? [start.lat, start.lon] : (end ? [end.lat, end.lon] : [47.0, 8.5]);
+
+    const map = window.L.map(mapEl, { zoomControl: true, attributionControl: false }).setView(center, 12);
+    state.detailMap = map;
+
+    if (state.detailMapTileMode === "dark") {
+      window.L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 16 }
+      ).addTo(map);
+      window.L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 16, opacity: 0.85 }
+      ).addTo(map);
+    } else {
+      window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(map);
+    }
+
+    map.on("click", (ev) => {
+      if (!state.pickingTurnaround) return;
+      state.pickingTurnaround = false;
+      setTripMeta(trip.id, {
+        turnaroundCoord: {
+          lat: Number(ev.latlng.lat.toFixed(5)),
+          lon: Number(ev.latlng.lng.toFixed(5))
+        }
+      });
+      openTripDetail(trip.id);
+    });
+
+    const boundsPts = [];
+    if (start) {
+      window.L.circleMarker([start.lat, start.lon], {
+        radius: 7, color: "#fff", weight: 2, fillColor: "#10b981", fillOpacity: 1
+      }).addTo(map).bindTooltip("Start");
+      boundsPts.push([start.lat, start.lon]);
+    }
+    if (meta.turnaroundCoord) {
+      window.L.circleMarker([meta.turnaroundCoord.lat, meta.turnaroundCoord.lon], {
+        radius: 7, color: "#fff", weight: 2, fillColor: "#f59e0b", fillOpacity: 1
+      }).addTo(map).bindTooltip("Wendepunkt");
+      boundsPts.push([meta.turnaroundCoord.lat, meta.turnaroundCoord.lon]);
+    }
+    if (end) {
+      window.L.circleMarker([end.lat, end.lon], {
+        radius: 7, color: "#fff", weight: 2, fillColor: "#00adef", fillOpacity: 1
+      }).addTo(map).bindTooltip("Ziel");
+      boundsPts.push([end.lat, end.lon]);
+    }
+
+    if (Array.isArray(routeCoords) && routeCoords.length >= 2) {
+      const poly = window.L.polyline(routeCoords, {
+        color: "#00adef",
+        weight: 4,
+        opacity: 0.92,
+        lineJoin: "round"
+      }).addTo(map);
+      map.fitBounds(poly.getBounds(), { padding: [32, 32] });
+    } else if (boundsPts.length >= 2) {
+      window.L.polyline(boundsPts, {
+        color: "#38bdf8",
+        weight: 3,
+        dashArray: "6 6",
+        opacity: 0.8
+      }).addTo(map);
+      map.fitBounds(window.L.latLngBounds(boundsPts), { padding: [36, 36] });
+    } else {
+      map.setView(center, 13);
+    }
+
+    setTimeout(() => {
+      if (state.detailMap === map) map.invalidateSize();
+    }, 60);
+  }
+
+  function renderElevationSvg(profile) {
+    const pts = profile.points;
+    const min = Math.min(...pts);
+    const max = Math.max(...pts);
+    const span = Math.max(10, max - min);
+    const w = 520;
+    const h = 86;
+    const padX = 6;
+    const padY = 10;
+
+    const coords = pts.map((val, idx) => {
+      const x = padX + (idx / (pts.length - 1)) * (w - padX * 2);
+      const y = h - padY - ((val - min) / span) * (h - padY * 2);
+      return [x, y];
+    });
+    const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ");
+    const areaPath = `${linePath} L${coords[coords.length - 1][0].toFixed(1)},${h} L${coords[0][0].toFixed(1)},${h} Z`;
+
+    return `
+      <svg class="elev-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="elevGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#00adef" stop-opacity="0.38" />
+            <stop offset="100%" stop-color="#00adef" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        <path d="${areaPath}" fill="url(#elevGrad)" />
+        <path d="${linePath}" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round" />
+      </svg>
+      <div class="leasing-bar-labels tabular" style="margin-top:6px;">
+        <span>Start: <strong>${profile.start} m</strong></span>
+        <span>Min: <strong>${profile.min} m</strong></span>
+        <span>Max: <strong>${profile.max} m</strong></span>
+        <span>Ziel: <strong>${profile.end} m</strong></span>
+        <span>↗ <strong style="color:#38bdf8">+${profile.ascent} hm</strong> · ↘ <strong style="color:#34d399">-${profile.descent} hm</strong></span>
+      </div>
+    `;
+  }
+
+  async function initDetailMapAndEnrichment(trip, places) {
+    const startCoord = places.startCoord;
+    const endCoord = places.endCoord;
+    const meta = getTripMeta(trip.id);
+    const hasTrack = Array.isArray(trip.trackPoints) && trip.trackPoints.length >= 2;
+    const roundTrip = D.isRoundTrip(trip);
+
+    // 1. Route: Recorded HA trackPoints take priority, else OSRM (with optional manual turnaround)
+    let routeCoords = hasTrack ? trip.trackPoints : null;
+    state.detailRouteCoords = routeCoords;
+    renderDetailMap(trip, places, routeCoords);
+
+    if (!hasTrack && startCoord && endCoord) {
+      const waypoints = meta.turnaroundCoord
+        ? [startCoord, meta.turnaroundCoord, endCoord]
+        : [startCoord, endCoord];
+      try {
+        const route = await D.fetchOsrmRoute(waypoints);
+        if (state.activeDetailTripId !== trip.id) return;
+        if (route && route.coords) {
+          routeCoords = route.coords;
+          state.detailRouteCoords = routeCoords;
+          renderDetailMap(trip, places, routeCoords);
+          const badge = $("mapRouteBadge");
+          if (badge) {
+            badge.textContent = `${D.formatSwissDecimal(trip.distKm, 1)} km • ${D.formatDurationMin(trip.durationMin)} (OSRM ~${D.formatSwissDecimal(route.distanceKm, 1)} km)`;
+          }
+        }
+      } catch {
+        // Keep fallback
+      }
+    }
+
+    // 2. Elevation Profile (skip flat line if round-trip without trackPoints or turnaround)
+    const elevBox = $("elevChartBox");
+    if (roundTrip && !hasTrack && !meta.turnaroundCoord) {
+      if (elevBox) {
+        elevBox.innerHTML = `<div class="kpi-sub">Kein Zwischenprofil vorhanden (nur Start- und Zielpunkt am selben Ort). Nutze oben <strong>„Wendepunkt auf Karte setzen“</strong> oder aktiviere HA Track-Points.</div>`;
+      }
+    } else if (startCoord && endCoord && elevBox) {
+      try {
+        const profile = await D.fetchElevationProfile(startCoord, endCoord, routeCoords);
+        if (state.activeDetailTripId !== trip.id) return;
+        if (profile) {
+          elevBox.innerHTML = renderElevationSvg(profile);
+          const tag = $("elevSummaryTag");
+          if (tag) {
+            tag.textContent = `↗ +${profile.ascent} hm · ↘ -${profile.descent} hm (Netto ${profile.diff >= 0 ? "+" : ""}${profile.diff} m)`;
+          }
+        } else {
+          elevBox.innerHTML = `<div class="kpi-sub">Kein Höhenprofil verfügbar.</div>`;
+        }
+      } catch {
+        if (state.activeDetailTripId !== trip.id) return;
+        if (trip.altStart !== null && trip.altEnd !== null) {
+          const pts = [Math.round(trip.altStart), Math.round((trip.altStart + trip.altEnd) / 2), Math.round(trip.altEnd)];
+          elevBox.innerHTML = renderElevationSvg(D.computeElevationStats(pts));
+        } else {
+          elevBox.innerHTML = `<div class="kpi-sub">Höhenprofil offline nicht verfügbar.</div>`;
+        }
+      }
+    } else if (elevBox) {
+      elevBox.innerHTML = `<div class="kpi-sub">Keine GPS-Koordinaten für Höhenprofil vorhanden.</div>`;
+    }
+
+    // 3. Open-Meteo Weather & Temperature Fallback (Punkt 6)
+    const needsTemp = !trip.hasValidCsvTemp;
+    const needsWeather = !trip.weatherRaw;
+    if ((needsTemp || needsWeather) && (startCoord || endCoord)) {
+      try {
+        const wx = await D.fetchHistoricalWeather(startCoord || endCoord, trip.startDt);
+        if (state.activeDetailTripId !== trip.id) return;
+        if (wx) {
+          if (needsTemp) {
+            const tv = $("detailTempVal");
+            const ts = $("detailTempSub");
+            if (tv) tv.textContent = `${D.formatSwissDecimal(wx.tempC, 1)}°C`;
+            if (ts) ts.textContent = "Via Open-Meteo";
+          }
+          if (needsWeather && wx.wmoCode !== null) {
+            const info = D.describeWeather(null, wx.wmoCode);
+            const wv = $("detailWeatherVal");
+            const ws = $("detailWeatherSub");
+            if (wv) wv.textContent = `${info.icon} ${info.label}`;
+            if (ws) ws.textContent = "Via Open-Meteo";
+          }
+        } else {
+          if (needsTemp && $("detailTempVal")) $("detailTempVal").textContent = "–";
+          if (needsWeather && $("detailWeatherVal")) $("detailWeatherVal").textContent = "🌡️ Keine Wetterdaten";
+        }
+      } catch {
+        if (state.activeDetailTripId !== trip.id) return;
+        if (needsTemp && $("detailTempVal")) $("detailTempVal").textContent = "–";
+        if (needsWeather && $("detailWeatherVal")) $("detailWeatherVal").textContent = "🌡️ Offline / nicht verfügbar";
+      }
+    }
+  }
+
+  function closeTripDetail() {
+    $("detailModal").classList.add("hidden");
+    state.activeDetailTripId = null;
+    state.pickingTurnaround = false;
+    destroyDetailMap();
+  }
+
+  /* ---------- Render Tab 2: Statistiken & Leasing (Isolated Demo vs Real) ---------- */
+  function renderLeasingTracker() {
+    const cfg = state.leasingCfg;
+    const defaultCfg = isDemo() ? D.DEMO_LEASING_CFG : D.DEFAULT_LEASING_CFG;
+    const startDt = D.parseDateTime(`${cfg.startDate} 00:00`) || new Date(2026, 5, 5);
+    const months = Math.max(6, Number(cfg.months) || defaultCfg.months);
+    const annualKm = Math.max(1000, Number(cfg.annualKm) || defaultCfg.annualKm);
+    const startKm = Math.max(0, Number(cfg.startKm) || 0);
+    const totalQuotaKm = Math.round((annualKm / 12) * months);
+
+    const endDt = new Date(startDt.getFullYear(), startDt.getMonth() + months, startDt.getDate());
+    const latestTrip = state.trips[state.trips.length - 1];
+    const refDt = latestTrip ? latestTrip.startDt : new Date();
+    const currentOdo = latestTrip && latestTrip.endKm !== null ? latestTrip.endKm : startKm;
+    const drivenKm = Math.max(0, currentOdo - startKm);
+
+    const totalDays = Math.max(1, (endDt.getTime() - startDt.getTime()) / 86400000);
+    const elapsedDays = Math.max(1, Math.min(totalDays, (refDt.getTime() - startDt.getTime()) / 86400000));
+    const remainingDays = Math.max(1, totalDays - elapsedDays);
+    const remainingMonths = Math.max(0.1, remainingDays / 30.4375);
+
+    const sollKm = (elapsedDays / 365.25) * annualKm;
+    const diffKm = drivenKm - sollKm;
+    const projectedAnnualKm = (drivenKm / elapsedDays) * 365.25;
+    const projectedTotalKm = (drivenKm / elapsedDays) * totalDays;
+    const remainingQuotaKm = totalQuotaKm - drivenKm;
+    const restPerMonth = remainingQuotaKm / remainingMonths;
+
+    $("leasingHeadline").textContent = `${isDemo() ? "[Demo] " : ""}Vertrag ab ${D.formatDateCH(startDt)} bis ${D.formatDateCH(endDt)} • ${D.formatSwissInt(annualKm)} km/Jahr (${D.formatSwissInt(totalQuotaKm)} km gesamt) • Stand ${D.formatDateCH(refDt)}`;
+
+    $("leaseStartDate").value = cfg.startDate;
+    $("leaseStartKm").value = String(startKm);
+    $("leaseAnnualKm").value = String(annualKm);
+    $("leaseMonths").value = String(months);
+    $("resetLeasingBtn").textContent = isDemo()
+      ? "Demo-Standard (01.01.2026 · 15'000 km/J)"
+      : "Standard (05.06.2026 · 18'000 km/J)";
+
+    const diffColor = diffKm > 300 ? "#f87171" : (diffKm > 0 ? "#fbbf24" : "#34d399");
+    const diffSign = diffKm >= 0 ? "+" : "";
+
+    $("leasingKpis").innerHTML = `
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Ist-Kilometer (seit Übergabe)</div>
+        <div class="stat-box-val">${D.formatSwissInt(drivenKm)} km</div>
+        <div class="stat-box-sub">Tacho: ${D.formatSwissInt(currentOdo)} km (Start ${D.formatSwissInt(startKm)} km)</div>
+      </div>
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Soll-Kilometer (pro rata)</div>
+        <div class="stat-box-val">${D.formatSwissInt(sollKm)} km</div>
+        <div class="stat-box-sub">${Math.round(elapsedDays)} Tage seit Vertragsbeginn</div>
+      </div>
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Abweichung (Ist vs. Soll)</div>
+        <div class="stat-box-val" style="color:${diffColor}">${diffSign}${D.formatSwissInt(diffKm)} km</div>
+        <div class="stat-box-sub">${diffKm > 0 ? "Über Kontingent" : "Im grünen Bereich"}</div>
+      </div>
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Hochrechnung &amp; Restbudget</div>
+        <div class="stat-box-val accent">${D.formatSwissInt(projectedAnnualKm)} km/J</div>
+        <div class="stat-box-sub">Ende: ~${D.formatSwissInt(projectedTotalKm)} km • Rest: ${D.formatSwissInt(Math.max(0, restPerMonth))} km/Mt</div>
+      </div>
+    `;
+
+    const istPct = Math.min(100, (drivenKm / totalQuotaKm) * 100);
+    const sollPct = Math.min(100, (sollKm / totalQuotaKm) * 100);
+    const fill = $("leasingBarFill");
+    fill.style.width = `${istPct.toFixed(2)}%`;
+    fill.classList.toggle("over", diffKm > 0);
+    $("leasingSollMarker").style.left = `${sollPct.toFixed(2)}%`;
+
+    $("leasingBarLabels").innerHTML = `
+      <span>Ist: <strong>${D.formatSwissInt(drivenKm)} km</strong> (${istPct.toFixed(1)}%)</span>
+      <span>Soll-Marke: <strong>${D.formatSwissInt(sollKm)} km</strong> (${sollPct.toFixed(1)}%)</span>
+      <span>Gesamt: <strong>${D.formatSwissInt(totalQuotaKm)} km</strong></span>
+    `;
+  }
+
+  function renderStatsTab() {
+    renderLeasingTracker();
+
+    const years = buildYearsList(state.trips);
+    const months = buildMonthsList(state.trips);
+    const select = $("statsPeriodSelect");
+    const prevVal = state.statsPeriod;
+    const options = [`<option value="all">Gesamter Zeitraum (${state.trips.length} Fahrten)</option>`];
+    if (years.length > 1) {
+      years.forEach((y) => options.push(`<option value="year:${y.yearKey}">Jahr ${y.yearKey} (${y.trips.length} Fahrten)</option>`));
+    }
+    months.forEach((m) => {
+      options.push(`<option value="month:${m.monthKey}">${D.formatMonthName(m.year, m.monthIdx)} (${m.trips.length} Fahrten)</option>`);
+    });
+    select.innerHTML = options.join("");
+    const validVals = new Set(["all", ...years.map((y) => `year:${y.yearKey}`), ...months.map((m) => `month:${m.monthKey}`)]);
+    if (validVals.has(prevVal)) {
+      select.value = prevVal;
+    } else {
+      state.statsPeriod = "all";
+      select.value = "all";
+    }
+
+    const periodTrips = state.statsPeriod === "all"
+      ? state.trips
+      : state.statsPeriod.startsWith("year:")
+        ? state.trips.filter((t) => getTripYearKey(t) === state.statsPeriod.slice(5))
+        : state.trips.filter((t) => getTripMonthKey(t) === state.statsPeriod.slice(6));
+
+    const stats = calcWeightedStats(periodTrips);
+    const precondCount = periodTrips.filter((t) => t.precond.active).length;
+    const precondTimerCount = periodTrips.filter((t) => t.precond.mode === "timer").length;
+
+    // Charging costs (Zaptec + Manual combined) in selected period
+    const periodTripIds = new Set(periodTrips.map((t) => t.id));
+    const periodCharges = state.chargingEvents.filter((c) => periodTripIds.has(c.beforeTripId));
+    const pricedCharges = periodCharges.filter((c) => c.costInfo);
+    const totalChargeKwh = pricedCharges.reduce((a, c) => a + (c.costInfo.energyKwh || 0), 0);
+    const totalChargeChf = pricedCharges.reduce((a, c) => a + (c.costInfo.costChf || 0), 0);
+    const manualCount = pricedCharges.filter((c) => c.costInfo.source === "manual").length;
+    const avgRp = totalChargeKwh > 0 && totalChargeChf > 0 ? (totalChargeChf / totalChargeKwh) * 100 : null;
+    const chfPer100 = (stats.totalKm > 0 && totalChargeChf > 0) ? (totalChargeChf / stats.totalKm) * 100 : null;
+    const losses = pricedCharges.map((c) => c.costInfo.lossPct).filter((v) => v !== null);
+    const avgLoss = losses.length > 0 ? losses.reduce((a, b) => a + b, 0) / losses.length : null;
+
+    $("statsSummaryKpis").innerHTML = `
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Distanz im Zeitraum</div>
+        <div class="stat-box-val">${D.formatSwissDecimal(stats.totalKm, 1)} km</div>
+        <div class="stat-box-sub">${stats.count} Fahrten • Ø ${stats.count ? D.formatSwissDecimal(stats.totalKm / stats.count, 1) : "–"} km</div>
+      </div>
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Gewichteter Ø Verbrauch</div>
+        <div class="stat-box-val accent">${stats.avgCons !== null ? `${D.formatSwissDecimal(stats.avgCons, 1)} kWh/100km` : "–"}</div>
+        <div class="stat-box-sub">Energie: ${D.formatSwissDecimal(stats.totalEnergy, 1)} kWh</div>
+      </div>
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Gesamtfahrzeit</div>
+        <div class="stat-box-val">${D.formatDurationMin(stats.totalMin)}</div>
+        <div class="stat-box-sub">${stats.totalMin > 0 ? `Ø ${Math.round((stats.totalKm / stats.totalMin) * 60)} km/h` : "–"}</div>
+      </div>
+      <div class="stat-box tabular">
+        <div class="stat-box-label">Vorklimatisierung genutzt</div>
+        <div class="stat-box-val">${precondCount}×</div>
+        <div class="stat-box-sub">${stats.count > 0 ? `${Math.round((precondCount / stats.count) * 100)}%` : "–"}${precondTimerCount > 0 ? ` (davon ${precondTimerCount}× Geplante Abfahrt)` : ""}</div>
+      </div>
+      ${pricedCharges.length > 0 ? `
+        <div class="stat-box tabular">
+          <div class="stat-box-label">Ladekosten</div>
+          <div class="stat-box-val" style="color:#fde68a;">CHF ${D.formatSwissDecimal(totalChargeChf, 2)}</div>
+          <div class="stat-box-sub">${pricedCharges.length} Ladungen${manualCount > 0 ? ` (${manualCount} manuell)` : ""} • ${D.formatSwissDecimal(totalChargeKwh, 1)} kWh</div>
+        </div>
+        <div class="stat-box tabular">
+          <div class="stat-box-label">Strompreis &amp; Kosten / 100 km</div>
+          <div class="stat-box-val" style="color:#34d399;">${chfPer100 !== null ? `CHF ${D.formatSwissDecimal(chfPer100, 2)} / 100 km` : "–"}</div>
+          <div class="stat-box-sub">${avgRp !== null ? `Ø ${D.formatSwissDecimal(avgRp, 1)} Rp./kWh` : "–"}${avgLoss !== null ? ` • Ø Verlust ${D.formatSwissDecimal(avgLoss, 1)}%` : ""}</div>
+        </div>
+      ` : ""}
+    `;
+
+    renderComparisonBlock();
+
+    const maxMonthKm = Math.max(1, ...months.map((m) => calcWeightedStats(m.trips).totalKm));
+    $("monthlyChart").innerHTML = months.length === 0
+      ? `<div class="kpi-sub">Keine Monatsdaten vorhanden.</div>`
+      : months.map((m) => {
+          const ms = calcWeightedStats(m.trips);
+          const pct = (ms.totalKm / maxMonthKm) * 100;
+          const cons = ms.avgCons !== null ? `${D.formatSwissDecimal(ms.avgCons, 1)} kWh/100` : "–";
+          return `
+            <div class="mbar-row tabular">
+              <span style="color:var(--text-secondary);">${D.formatMonthShort(m.year, m.monthIdx)}</span>
+              <div class="mbar-track"><div class="mbar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+              <span style="text-align:right; white-space:nowrap;"><strong>${D.formatSwissInt(ms.totalKm)} km</strong> <span style="color:var(--accent-bright);">· ${cons}</span></span>
+            </div>
+          `;
+        }).join("");
+
+    const destMap = new Map();
+    for (const t of periodTrips) {
+      const endLabel = resolveTripPlaces(t).endLabel;
+      if (!destMap.has(endLabel)) destMap.set(endLabel, { name: endLabel, count: 0, km: 0 });
+      const entry = destMap.get(endLabel);
+      entry.count += 1;
+      entry.km += t.distKm || 0;
+    }
+    const top5 = Array.from(destMap.values())
+      .sort((a, b) => b.count - a.count || b.km - a.km)
+      .slice(0, 5);
+
+    $("topDestinations").innerHTML = top5.length === 0
+      ? `<div class="kpi-sub">Keine Ziele im Zeitraum.</div>`
+      : top5.map((d, i) => `
+          <div class="top-dest-row">
+            <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+              <span class="dest-rank">${i + 1}</span>
+              <span style="font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(d.name)}</span>
+            </div>
+            <span class="kpi-sub tabular nowrap">${d.count}× • ${D.formatSwissDecimal(d.km, 1)} km</span>
+          </div>
+        `).join("");
+
+    const catTotals = { geschaeftlich: 0, arbeitsweg: 0, privat: 0, offen: 0 };
+    let totalPeriodKm = 0;
+    for (const t of periodTrips) {
+      const cat = getTripMeta(t.id).category;
+      catTotals[cat] = (catTotals[cat] || 0) + (t.distKm || 0);
+      totalPeriodKm += t.distKm || 0;
+    }
+    $("statsCategoryBreakdown").innerHTML = CATEGORIES.map((c) => {
+      const km = catTotals[c.key] || 0;
+      const pct = totalPeriodKm > 0 ? (km / totalPeriodKm) * 100 : 0;
+      return `
+        <div class="top-dest-row">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="cat-dot" style="background:${c.color}"></span>
+            <span>${c.label}</span>
+          </div>
+          <span class="tabular nowrap" style="font-size:12.5px;"><strong>${D.formatSwissDecimal(km, 1)} km</strong> <span style="color:var(--text-muted);">(${pct.toFixed(1)}%)</span></span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  /* ---------- Period Comparison (Weeks / Months / Years) ---------- */
+  function buildComparisonBuckets(mode) {
+    if (mode === "weeks") {
+      return buildWeeksList(state.trips).map((w) => ({
+        key: w.weekKey,
+        label: `KW ${w.kw} (${D.getWeekRangeLabel(w.monday)})`,
+        shortLabel: `KW ${w.kw}/${String(w.monday.getFullYear()).slice(-2)}`,
+        trips: w.trips
+      }));
+    }
+    if (mode === "years") {
+      return buildYearsList(state.trips).map((y) => ({
+        key: y.yearKey,
+        label: `Jahr ${y.yearKey}`,
+        shortLabel: y.yearKey,
+        trips: y.trips
+      }));
+    }
+    return buildMonthsList(state.trips).map((m) => ({
+      key: m.monthKey,
+      label: D.formatMonthName(m.year, m.monthIdx),
+      shortLabel: D.formatMonthShort(m.year, m.monthIdx),
+      trips: m.trips
+    }));
+  }
+
+  function calcPeriodMetrics(trips) {
+    const base = calcWeightedStats(trips);
+    const ids = new Set(trips.map((t) => t.id));
+    const charges = state.chargingEvents.filter((c) => ids.has(c.beforeTripId));
+    const priced = charges.filter((c) => c.costInfo);
+    const totalChf = priced.reduce((a, c) => a + (c.costInfo.costChf || 0), 0);
+    const totalKwh = priced.reduce((a, c) => a + (c.costInfo.energyKwh || 0), 0);
+    const chfPer100 = (base.totalKm > 0 && totalChf > 0) ? (totalChf / base.totalKm) * 100 : null;
+    return {
+      totalKm: base.totalKm,
+      avgCons: base.avgCons,
+      totalEnergy: base.totalEnergy,
+      count: base.count,
+      totalMin: base.totalMin,
+      totalChf,
+      totalKwh,
+      chfPer100,
+      hasCosts: priced.length > 0
+    };
+  }
+
+  function renderCompareCardItem(title, labelA, labelB, valA, valB, fmtFn, lowerIsBetter) {
+    const aOk = valA !== null && valA !== undefined && Number.isFinite(valA);
+    const bOk = valB !== null && valB !== undefined && Number.isFinite(valB);
+    const maxVal = Math.max(0.001, aOk ? valA : 0, bOk ? valB : 0);
+    const pctA = aOk ? (valA / maxVal) * 100 : 0;
+    const pctB = bOk ? (valB / maxVal) * 100 : 0;
+
+    let deltaText = "–";
+    let deltaClass = "neutral";
+    if (aOk && bOk) {
+      const diff = valA - valB;
+      const rel = valB > 0 ? (diff / valB) * 100 : null;
+      const sign = diff > 0 ? "+" : "";
+      deltaText = `${sign}${fmtFn(diff)}${rel !== null ? ` (${sign}${rel.toFixed(0)}%)` : ""}`;
+      if (lowerIsBetter === true) {
+        deltaClass = diff < -0.05 ? "good" : (diff > 0.05 ? "warn" : "neutral");
+      } else if (lowerIsBetter === false) {
+        deltaClass = diff > 0.05 ? "good" : (diff < -0.05 ? "warn" : "neutral");
+      }
+    }
+
+    return `
+      <div class="compare-box tabular">
+        <div class="compare-box-head">
+          <span>${title}</span>
+          <span class="compare-delta ${deltaClass}">${deltaText}</span>
+        </div>
+        <div class="compare-pair">
+          <div class="compare-line">
+            <span style="color:var(--accent-bright); font-weight:600;">${esc(labelA)}</span>
+            <strong>${aOk ? fmtFn(valA) : "–"}</strong>
+          </div>
+          <div class="compare-bar-track"><div class="compare-bar-a" style="width:${pctA.toFixed(1)}%"></div></div>
+          <div class="compare-line">
+            <span style="color:var(--text-secondary);">${esc(labelB)}</span>
+            <span style="color:var(--text-secondary);">${bOk ? fmtFn(valB) : "–"}</span>
+          </div>
+          <div class="compare-bar-track"><div class="compare-bar-b" style="width:${pctB.toFixed(1)}%"></div></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderComparisonBlock() {
+    document.querySelectorAll("#compareModeSwitch button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.compareMode === state.compareMode);
+    });
+
+    const buckets = buildComparisonBuckets(state.compareMode);
+    const selA = $("compareSelectA");
+    const selB = $("compareSelectB");
+    const grid = $("compareResultsGrid");
+
+    if (buckets.length < 2) {
+      selA.innerHTML = buckets.length === 1 ? `<option>${esc(buckets[0].label)}</option>` : `<option>–</option>`;
+      selB.innerHTML = `<option>–</option>`;
+      grid.innerHTML = `<div class="kpi-sub">Für einen ${state.compareMode === "years" ? "Jahres" : (state.compareMode === "weeks" ? "Wochen" : "Monats")}-Vergleich werden mindestens 2 Zeiträume benötigt.</div>`;
+      return;
+    }
+
+    const keys = new Set(buckets.map((b) => b.key));
+    if (!keys.has(state.compareKeyA)) state.compareKeyA = buckets[0].key;
+    if (!keys.has(state.compareKeyB) || state.compareKeyB === state.compareKeyA) {
+      state.compareKeyB = (buckets.find((b) => b.key !== state.compareKeyA) || buckets[1]).key;
+    }
+
+    const opts = buckets.map((b) => `<option value="${esc(b.key)}">${esc(b.label)} (${b.trips.length})</option>`).join("");
+    selA.innerHTML = opts;
+    selB.innerHTML = opts;
+    selA.value = state.compareKeyA;
+    selB.value = state.compareKeyB;
+
+    const bucketA = buckets.find((b) => b.key === state.compareKeyA) || buckets[0];
+    const bucketB = buckets.find((b) => b.key === state.compareKeyB) || buckets[1];
+    const mA = calcPeriodMetrics(bucketA.trips);
+    const mB = calcPeriodMetrics(bucketB.trips);
+
+    const cards = [
+      renderCompareCardItem("Distanz", bucketA.shortLabel, bucketB.shortLabel, mA.totalKm, mB.totalKm, (v) => `${D.formatSwissDecimal(v, 1)} km`, null),
+      renderCompareCardItem("Ø Verbrauch", bucketA.shortLabel, bucketB.shortLabel, mA.avgCons, mB.avgCons, (v) => `${D.formatSwissDecimal(v, 1)} kWh/100`, true),
+      renderCompareCardItem("Gesamtenergie", bucketA.shortLabel, bucketB.shortLabel, mA.totalEnergy, mB.totalEnergy, (v) => `${D.formatSwissDecimal(v, 1)} kWh`, true),
+      renderCompareCardItem("Fahrten", bucketA.shortLabel, bucketB.shortLabel, mA.count, mB.count, (v) => `${Math.round(v)}`, null)
+    ];
+
+    if (mA.hasCosts || mB.hasCosts) {
+      cards.push(renderCompareCardItem("Ladekosten", bucketA.shortLabel, bucketB.shortLabel, mA.totalChf, mB.totalChf, (v) => `CHF ${D.formatSwissDecimal(v, 2)}`, true));
+      cards.push(renderCompareCardItem("Kosten / 100 km", bucketA.shortLabel, bucketB.shortLabel, mA.chfPer100, mB.chfPer100, (v) => `CHF ${D.formatSwissDecimal(v, 2)}`, true));
+    }
+
+    grid.innerHTML = cards.join("");
+  }
+
+  function updateZaptecStatusText(sourceNote) {
+    const el = $("zaptecSyncStatus");
+    if (!el) return;
+    const zMeta = D.readJson(D.STORAGE_KEYS.zaptecMeta, null);
+    if (zMeta && zMeta.syncedAt) {
+      const dt = new Date(zMeta.syncedAt);
+      const gen = zMeta.generated ? ` • Stand Zaptec: ${D.formatDateCH(new Date(zMeta.generated))}` : "";
+      const via = sourceNote ? ` (${sourceNote})` : "";
+      el.textContent = `${zMeta.count || 0} Sitzungen geladen${via} · ${D.formatDateCH(dt)} ${D.formatTime(dt)}${gen}.`;
+    } else {
+      el.textContent = "Noch keine Zaptec-Daten geladen.";
+    }
+  }
+
+  async function runZaptecSync(silent) {
+    const cfg = {
+      url: $("cfgZaptecUrl").value.trim() || D.DEFAULT_ZAPTEC_CFG.url,
+      userFilter: $("cfgZaptecUserFilter").value.trim(),
+      rememberPassword: $("cfgRememberZaptecPwd").checked
+    };
+    let pwd = $("cfgZaptecPassword").value.trim();
+    let sourceNote = "";
+
+    // If password field is empty, automatically check driverslog-config.json in the private GitHub repo!
+    if (!pwd) {
+      const ghToken = $("cfgToken").value.trim() || D.loadToken();
+      const repoCfg = {
+        repo: $("cfgRepo").value.trim() || D.loadRepoCfg().repo,
+        branch: $("cfgBranch").value.trim() || D.loadRepoCfg().branch
+      };
+      if (ghToken) {
+        $("zaptecSyncStatus").textContent = `Prüfe driverslog-config.json in ${repoCfg.repo}…`;
+        const privRes = await D.fetchPrivateDriversLogConfig(repoCfg, ghToken);
+        if (privRes && privRes.ok && privRes.config && privRes.config.zaptecPassword) {
+          pwd = String(privRes.config.zaptecPassword).trim();
+          if (privRes.config.zaptecUrl) {
+            cfg.url = String(privRes.config.zaptecUrl).trim();
+            $("cfgZaptecUrl").value = cfg.url;
+          }
+          if (typeof privRes.config.zaptecUserFilter === "string" && !cfg.userFilter) {
+            cfg.userFilter = privRes.config.zaptecUserFilter.trim();
+            $("cfgZaptecUserFilter").value = cfg.userFilter;
+          }
+          sourceNote = "via driverslog-config.json";
+        } else if (!silent) {
+          const reason = privRes && privRes.error ? privRes.error : "Kein zaptecPassword in driverslog-config.json gefunden.";
+          $("zaptecSyncStatus").textContent = `${reason} Bitte Passwort direkt eingeben oder driverslog-config.json prüfen.`;
+          showBanner(`Zaptec-Konfiguration nicht geladen: ${reason}`, "error");
+          return false;
+        }
+      }
+    }
+
+    D.saveZaptecCfg(cfg);
+    if ($("cfgZaptecPassword").value.trim()) {
+      D.saveZaptecPassword(pwd, cfg.rememberPassword);
+    }
+
+    if (!pwd) {
+      if (!silent) {
+        $("zaptecSyncStatus").textContent = "Bitte Zaptec Seitenpasswort eingeben oder GitHub-PAT + driverslog-config.json hinterlegen.";
+      }
+      return false;
+    }
+
+    $("zaptecSyncStatus").textContent = `Lade & entschlüssle Zaptec-Sitzungen${sourceNote ? ` (${sourceNote})` : ""}…`;
+    try {
+      state.realZaptecSessions = await D.fetchZaptecSessions(cfg.url, pwd, cfg.userFilter);
+      loadActiveDataset(true);
+      updateZaptecStatusText(sourceNote);
+      if (!silent) {
+        showBanner(`Zaptec verbunden${sourceNote ? ` (${sourceNote})` : ""}: ${state.realZaptecSessions.length} Sitzungen geladen.`, "success");
+      }
+      return true;
+    } catch (err) {
+      $("zaptecSyncStatus").textContent = `Fehler: ${err.message}`;
+      if (!silent) {
+        showBanner(`Zaptec Sync fehlgeschlagen: ${err.message}`, "error");
+      }
+      return false;
+    }
+  }
+
+  /* ---------- Manual Charging Cost Modal ---------- */
+  function updateChargeComputedRp() {
+    const kwh = Number($("chgEnergyKwh").value);
+    const chf = Number($("chgCostChf").value);
+    const el = $("chgComputedRp");
+    if (kwh > 0 && chf >= 0 && $("chgCostChf").value !== "") {
+      const rp = (chf / kwh) * 100;
+      el.textContent = `Berechneter Strompreis: ${D.formatSwissDecimal(rp, 1)} Rp./kWh`;
+    } else {
+      el.textContent = "Tipp: Kosten in CHF und kWh eingeben, dann wird der Preis in Rp./kWh automatisch berechnet.";
+    }
+  }
+
+  function openChargeModal(chargeId) {
+    const ev = state.chargingEvents.find((c) => c.id === chargeId);
+    if (!ev) return;
+    closeCategoryMenu();
+    state.activeChargeEditId = chargeId;
+
+    const coord = getEffectiveCoord(ev.rawLoc, ev.coord);
+    const loc = D.resolvePlaceSync(ev.rawLoc, coord, state.aliases, state.geoCache, isDemo()).label;
+    const existingManual = state.manualCharges[chargeId];
+    const baseInfo = ev.costInfo;
+
+    $("chargeModalTitle").textContent = existingManual ? "Manuelle Ladekosten bearbeiten" : "Ladekosten hinzufügen";
+    $("chargeModalSubtitle").textContent = `${D.formatDateCH(ev.timestamp)} • ${ev.socFrom !== null ? `${Math.round(ev.socFrom)}% → ${Math.round(ev.socTo)}% (+${Math.round(ev.socDelta)}%)` : loc}`;
+
+    $("chgStation").value = existingManual ? (existingManual.station || "") : (baseInfo ? baseInfo.charger : loc);
+    $("chgEnergyKwh").value = existingManual && existingManual.energyKwh !== null
+      ? String(existingManual.energyKwh)
+      : (baseInfo && baseInfo.energyKwh !== null ? String(baseInfo.energyKwh) : (ev.estKwh !== null ? String(ev.estKwh) : ""));
+    $("chgCostChf").value = existingManual && existingManual.costChf !== null
+      ? String(existingManual.costChf)
+      : (baseInfo && baseInfo.costChf !== null ? String(baseInfo.costChf) : "");
+    $("chgAvgKw").value = existingManual && existingManual.avgKw
+      ? String(existingManual.avgKw)
+      : (baseInfo && baseInfo.avgKw ? String(baseInfo.avgKw) : "");
+    $("chgDurMin").value = existingManual && existingManual.durationMin
+      ? String(existingManual.durationMin)
+      : (baseInfo && baseInfo.durationMin ? String(baseInfo.durationMin) : "");
+
+    $("deleteChargeCostBtn").classList.toggle("hidden", !existingManual);
+    updateChargeComputedRp();
+    $("chargeModal").classList.remove("hidden");
+  }
+
+  function closeChargeModal() {
+    $("chargeModal").classList.add("hidden");
+    state.activeChargeEditId = null;
+  }
+
+  /* ---------- Sync Modal & Alias Manager ---------- */
+  function openSyncModal() {
+    closeCategoryMenu();
+    const cfg = D.loadRepoCfg();
+    $("cfgRepo").value = cfg.repo;
+    $("cfgPath").value = cfg.path;
+    $("cfgBranch").value = cfg.branch;
+    $("cfgRememberToken").checked = cfg.rememberToken !== false;
+    $("cfgToken").value = D.loadToken();
+
+    const zCfg = D.loadZaptecCfg();
+    $("cfgZaptecUrl").value = zCfg.url;
+    $("cfgZaptecUserFilter").value = zCfg.userFilter || "";
+    $("cfgRememberZaptecPwd").checked = zCfg.rememberPassword !== false;
+    $("cfgZaptecPassword").value = D.loadZaptecPassword();
+    updateZaptecStatusText();
+
+    const meta = D.readJson(D.STORAGE_KEYS.cachedSyncMeta, null);
+    if (meta && meta.syncedAt) {
+      const dt = new Date(meta.syncedAt);
+      $("syncModalStatus").textContent = `Letzter Sync: ${D.formatDateCH(dt)} ${D.formatTime(dt)} (${meta.repo})`;
+    } else {
+      $("syncModalStatus").textContent = "Noch kein GitHub Sync durchgeführt.";
+    }
+
+    renderAliasList();
+    $("syncModal").classList.remove("hidden");
+  }
+
+  function closeSyncModal() {
+    $("syncModal").classList.add("hidden");
+  }
+
+  function renderAliasList() {
+    const el = $("aliasListContainer");
+    if (state.aliases.length === 0) {
+      el.innerHTML = `<div class="kpi-sub">Noch keine persönlichen GPS-Aliase gespeichert. Öffne eine Fahrt und klicke auf <strong>+ Alias erstellen</strong> (oder hinterlege optional eine <code>aliases.json</code> in deinem privaten Repo).</div>`;
+      return;
+    }
+    el.innerHTML = state.aliases.map((a) => `
+      <div class="endpoint-row is-alias">
+        <div class="endpoint-info">
+          <div class="endpoint-name">${esc(a.name)} <span class="alias-badge">✓ Alias</span></div>
+          <div class="endpoint-coord tabular">${typeof a.lat === "number" ? `${a.lat.toFixed(5)}, ${a.lon.toFixed(5)} • ` : ""}Radius ${a.radiusM || 250} m</div>
+        </div>
+        <button class="btn btn-danger-soft btn-sm" type="button" data-delete-alias="${esc(a.id)}">Löschen</button>
+      </div>
+    `).join("");
+
+    el.querySelectorAll("[data-delete-alias]").forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.deleteAlias;
+        state.aliases = state.aliases.filter((a) => a.id !== id);
+        D.saveCustomAliases(state.aliases, isDemo());
+        renderAliasList();
+        renderAll();
+      };
+    });
+  }
+
+  /* ---------- Export CSV & JSON Backup ---------- */
+  function exportEnrichedCsv() {
+    const trips = getFilteredTrips();
+    if (trips.length === 0) {
+      showBanner("Keine Fahrten zum Exportieren vorhanden.", "error");
+      return;
+    }
+    const headers = [
+      "Fahrt", "Startzeit", "Endzeit", "Dauer_Min", "Startort", "Zielort",
+      "Start_km", "End_km", "Distanz_km", "SoC_Start_%", "SoC_Ende_%",
+      "Verbrauch_kWh_100km", "Bordcomputer_kWh_100km", "Energie_kWh",
+      "Reichweite_Start_km", "Reichweite_Ende_km", "Vorklimatisierung",
+      "Aussen_Start_C", "Wetter", "Kategorie", "Geschaeftspartner", "Anlass", "Notiz", "Verkettet"
+    ];
+    const lines = [headers.join(";")];
+    for (const t of trips) {
+      const places = resolveTripPlaces(t);
+      const m = getTripMeta(t.id);
+      const cells = [
+        t.tripNumber, t.startStr, t.endStr, t.durationMin ?? "",
+        places.startLabel, places.endLabel, t.startKm ?? "", t.endKm ?? "", t.distKm ?? "",
+        t.socStart ?? "", t.socEnd ?? "", t.displayCons ?? "", t.consBoardStart ?? "",
+        t.effectiveEnergyKwh ?? "", t.rangeStart ?? "", t.rangeEnd ?? "",
+        t.precond.label, t.ambientTempStart ?? "", D.describeWeather(t.weatherRaw, null).label,
+        getCategoryInfo(m.category).label, m.partner, m.cause,
+        m.note.replace(/[\r\n;]+/g, " "), m.chained ? "Ja" : "Nein"
+      ].map((v) => String(v).replace(/;/g, ","));
+      lines.push(cells.join(";"));
+    }
+
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `driverslog_export_${D.formatDateIso(new Date())}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showBanner(`CSV-Export gespeichert (${trips.length} Fahrten).`, "success");
+  }
+
+  function exportJsonBackup() {
+    const payload = {
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      tripMeta: D.loadTripMetaMap(false),
+      manualCharges: D.loadManualCharges(false),
+      customAliases: D.loadCustomAliases(false),
+      leasingCfg: D.loadLeasingCfg(false)
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `driverslog_backup_${D.formatDateIso(new Date())}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showBanner("JSON-Backup (echte Klassifizierungen, Aliase, Leasing) gespeichert.", "success");
+  }
+
+  function importJsonBackup(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result || "{}"));
+        if (data.tripMeta && typeof data.tripMeta === "object") {
+          const merged = Object.assign({}, D.loadTripMetaMap(false), data.tripMeta);
+          D.saveTripMetaMap(merged, false);
+        }
+        if (data.manualCharges && typeof data.manualCharges === "object") {
+          const mergedChg = Object.assign({}, D.loadManualCharges(false), data.manualCharges);
+          D.saveManualCharges(mergedChg, false);
+        }
+        if (Array.isArray(data.customAliases)) {
+          D.saveCustomAliases(data.customAliases, false);
+        }
+        if (data.leasingCfg && typeof data.leasingCfg === "object") {
+          D.saveLeasingCfg(Object.assign({}, D.DEFAULT_LEASING_CFG, data.leasingCfg), false);
+        }
+        loadModeState();
+        renderAliasList();
+        renderAll();
+        showBanner("JSON-Backup erfolgreich wiederhergestellt.", "success");
+      } catch (err) {
+        showBanner(`Backup ungültig: ${err.message}`, "error");
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  /* ---------- Actions & Event Wiring ---------- */
+  function switchDataSource(src) {
+    state.dataSource = src;
+    localStorage.setItem(D.STORAGE_KEYS.dataSource, src);
+    state.selectedMonth = "all";
+    state.selectedYear = "all";
+    state.filterCategory = "all";
+    loadActiveDataset(false);
+    if (src === "real" && !state.rawRealCsv && D.loadToken()) {
+      runGitHubSync(true);
+    }
+  }
+
+  function clearFilters() {
+    state.filterCategory = "all";
+    state.selectedMonth = "all";
+    state.selectedYear = "all";
+    state.searchQuery = "";
+    state.dateFrom = "";
+    state.dateTo = "";
+    $("searchInput").value = "";
+    $("dateFromInput").value = "";
+    $("dateToInput").value = "";
+    renderAll();
+  }
+
+  function toggleAllGroups() {
+    const filtered = getFilteredTrips();
+    if (state.allGroupsExpanded) {
+      state.openGroups.clear();
+      state.allGroupsExpanded = false;
+    } else {
+      buildDaysList(filtered).forEach((d) => state.openGroups.add(`day:${d.dateKey}`));
+      buildWeeksList(filtered).forEach((w) => state.openGroups.add(`week:${w.weekKey}`));
+      buildMonthsList(filtered).forEach((m) => state.openGroups.add(`month:${m.monthKey}`));
+      buildYearsList(filtered).forEach((y) => state.openGroups.add(`year:${y.yearKey}`));
+      state.allGroupsExpanded = true;
+    }
+    renderAll();
+  }
+
+  function renderAll() {
+    renderHeader();
+    const filtered = getFilteredTrips();
+    renderLogbookKpis(filtered);
+    renderClassificationPanel();
+    renderTimeline(filtered);
+    if (state.activeTab === "stats") {
+      renderStatsTab();
+    }
+  }
+
+  function wireEvents() {
+    $("statusDismissBtn").onclick = hideBanner;
+
+    $("toggleClassBtn").onclick = () => {
+      state.classEnabled = !state.classEnabled;
+      localStorage.setItem(D.STORAGE_KEYS.classEnabled, String(state.classEnabled));
+      closeCategoryMenu();
+      renderAll();
+    };
+
+    $("srcRealBtn").onclick = () => switchDataSource("real");
+    $("srcDemoBtn").onclick = () => switchDataSource("demo");
+    $("switchRealFromDemo1").onclick = () => switchDataSource("real");
+    $("switchRealFromDemo2").onclick = () => switchDataSource("real");
+    $("haSyncBtn").onclick = openSyncModal;
+    $("zaptecHeaderPill").onclick = () => {
+      openSyncModal();
+      const el = $("cfgZaptecUrl");
+      if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+    };
+    $("exportCsvBtn").onclick = exportEnrichedCsv;
+
+    $("tabLogbookBtn").onclick = () => {
+      state.activeTab = "logbook";
+      renderAll();
+    };
+    $("tabStatsBtn").onclick = () => {
+      state.activeTab = "stats";
+      renderAll();
+    };
+
+    // Hierarchy pills (Alle, Tage, Wochen, Monate, Jahre)
+    $("hierarchyPills").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-view]");
+      if (!btn) return;
+      state.hierarchyView = btn.dataset.view;
+      if (state.hierarchyView === "all") {
+        state.selectedMonth = "all";
+        state.selectedYear = "all";
+      }
+      renderAll();
+    });
+
+    // Month / Year sub-filter clicks
+    $("periodSubFilter").addEventListener("click", (e) => {
+      const mBtn = e.target.closest("[data-select-month]");
+      if (mBtn) {
+        state.selectedMonth = mBtn.dataset.selectMonth;
+        if (state.selectedMonth !== "all") {
+          state.openGroups.add(`month:${state.selectedMonth}`);
+        }
+        renderAll();
+        return;
+      }
+      const yBtn = e.target.closest("[data-select-year]");
+      if (yBtn) {
+        state.selectedYear = yBtn.dataset.selectYear;
+        state.selectedMonth = "all";
+        if (state.selectedYear !== "all") {
+          state.openGroups.add(`year:${state.selectedYear}`);
+        }
+        renderAll();
+      }
+    });
+
+    $("toggleAllGroupsBtn").onclick = toggleAllGroups;
+
+    $("classTiles").addEventListener("click", (e) => {
+      const tile = e.target.closest("[data-cat-filter]");
+      if (!tile) return;
+      const cat = tile.dataset.catFilter;
+      state.filterCategory = state.filterCategory === cat ? "all" : cat;
+      renderAll();
+    });
+
+    $("searchInput").oninput = (e) => {
+      state.searchQuery = e.target.value.trim();
+      renderAll();
+    };
+    $("dateFromInput").onchange = (e) => {
+      state.dateFrom = e.target.value;
+      renderAll();
+    };
+    $("dateToInput").onchange = (e) => {
+      state.dateTo = e.target.value;
+      renderAll();
+    };
+    $("clearFiltersBtn").onclick = clearFilters;
+
+    // Floating Category Menu click selection
+    $("catMenuPopover").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-select-cat]");
+      if (!item || !state.activeCatMenuTripId) return;
+      setTripMeta(state.activeCatMenuTripId, { category: item.dataset.selectCat });
+      closeCategoryMenu();
+      renderAll();
+    });
+
+    // Close category popover on outside click / scroll
+    document.addEventListener("click", (e) => {
+      if (!state.activeCatMenuTripId) return;
+      if (e.target.closest("#catMenuPopover") || e.target.closest("[data-open-cat-menu]")) return;
+      closeCategoryMenu();
+    });
+    window.addEventListener("scroll", () => {
+      if (state.activeCatMenuTripId) closeCategoryMenu();
+    }, true);
+
+    // Delegated timeline clicks
+    $("timelineContainer").addEventListener("click", (e) => {
+      const chgBtn = e.target.closest("[data-edit-charge]");
+      if (chgBtn) {
+        e.stopPropagation();
+        openChargeModal(chgBtn.dataset.editCharge);
+        return;
+      }
+
+      const catBtn = e.target.closest("[data-open-cat-menu]");
+      if (catBtn) {
+        e.stopPropagation();
+        openCategoryMenu(catBtn.dataset.openCatMenu, catBtn);
+        return;
+      }
+
+      const groupBtn = e.target.closest("[data-toggle-group]");
+      if (groupBtn) {
+        closeCategoryMenu();
+        const key = groupBtn.dataset.toggleGroup;
+        if (state.openGroups.has(key)) state.openGroups.delete(key);
+        else state.openGroups.add(key);
+        renderAll();
+        return;
+      }
+
+      const tripRow = e.target.closest("[data-trip-id]");
+      if (tripRow) {
+        openTripDetail(tripRow.dataset.tripId);
+      }
+    });
+
+    // Leasing editor
+    $("toggleLeasingEditBtn").onclick = () => {
+      $("leasingEditForm").classList.toggle("hidden");
+    };
+    $("saveLeasingBtn").onclick = () => {
+      const def = isDemo() ? D.DEMO_LEASING_CFG : D.DEFAULT_LEASING_CFG;
+      state.leasingCfg = {
+        startDate: $("leaseStartDate").value || def.startDate,
+        startKm: Math.max(0, Number($("leaseStartKm").value) || 0),
+        annualKm: Math.max(1000, Number($("leaseAnnualKm").value) || def.annualKm),
+        months: Math.max(6, Number($("leaseMonths").value) || def.months)
+      };
+      D.saveLeasingCfg(state.leasingCfg, isDemo());
+      $("leasingEditForm").classList.add("hidden");
+      renderStatsTab();
+      showBanner("Leasing-Vertragsdaten gespeichert.", "success");
+    };
+    $("resetLeasingBtn").onclick = () => {
+      state.leasingCfg = Object.assign({}, isDemo() ? D.DEMO_LEASING_CFG : D.DEFAULT_LEASING_CFG);
+      D.saveLeasingCfg(state.leasingCfg, isDemo());
+      renderStatsTab();
+    };
+    $("statsPeriodSelect").onchange = (e) => {
+      state.statsPeriod = e.target.value;
+      renderStatsTab();
+    };
+
+    // Comparison controls
+    $("compareModeSwitch").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-compare-mode]");
+      if (!btn) return;
+      state.compareMode = btn.dataset.compareMode;
+      state.compareKeyA = "";
+      state.compareKeyB = "";
+      renderComparisonBlock();
+    });
+    $("compareSelectA").onchange = (e) => {
+      state.compareKeyA = e.target.value;
+      renderComparisonBlock();
+    };
+    $("compareSelectB").onchange = (e) => {
+      state.compareKeyB = e.target.value;
+      renderComparisonBlock();
+    };
+
+    // Zaptec sync controls
+    $("runZaptecSyncBtn").onclick = () => runZaptecSync(false);
+    $("clearZaptecBtn").onclick = () => {
+      D.clearZaptecData();
+      state.realZaptecSessions = [];
+      $("cfgZaptecPassword").value = "";
+      updateZaptecStatusText();
+      loadActiveDataset(true);
+      showBanner("Zaptec-Passwort und zwischengespeicherte Sitzungen wurden gelöscht.", "info");
+    };
+
+    // Sync modal
+    $("closeSyncModalBtn").onclick = closeSyncModal;
+    $("syncModal").addEventListener("click", (e) => {
+      if (e.target === $("syncModal")) closeSyncModal();
+    });
+    $("runSyncBtn").onclick = () => runGitHubSync(false);
+    $("clearTokenBtn").onclick = () => {
+      D.clearToken();
+      $("cfgToken").value = "";
+      setSyncDot("");
+      $("syncModalStatus").textContent = "Token vom Gerät entfernt.";
+      showBanner("GitHub-Token wurde vom Gerät gelöscht.", "info");
+    };
+    $("localCsvInput").onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result || "");
+        state.rawRealCsv = text;
+        localStorage.setItem(D.STORAGE_KEYS.cachedCsv, text);
+        state.dataSource = "real";
+        localStorage.setItem(D.STORAGE_KEYS.dataSource, "real");
+        loadActiveDataset(false);
+        closeSyncModal();
+        showBanner(`Lokale CSV geladen (${state.trips.length} Fahrten).`, "success");
+      };
+      reader.readAsText(file, "utf-8");
+      e.target.value = "";
+    };
+    $("exportBackupBtn").onclick = exportJsonBackup;
+    $("importBackupInput").onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) importJsonBackup(file);
+      e.target.value = "";
+    };
+
+    // Detail & Charge modal close + save
+    $("closeChargeModalBtn").onclick = closeChargeModal;
+    $("chargeModal").addEventListener("click", (e) => {
+      if (e.target === $("chargeModal")) closeChargeModal();
+    });
+    $("chgEnergyKwh").oninput = updateChargeComputedRp;
+    $("chgCostChf").oninput = updateChargeComputedRp;
+    $("saveChargeCostBtn").onclick = () => {
+      if (!state.activeChargeEditId) return;
+      const station = $("chgStation").value.trim() || "Externer Ladevorgang";
+      const energyKwh = $("chgEnergyKwh").value !== "" ? Number($("chgEnergyKwh").value) : null;
+      const costChf = $("chgCostChf").value !== "" ? Number($("chgCostChf").value) : null;
+      const avgKw = $("chgAvgKw").value !== "" ? Number($("chgAvgKw").value) : null;
+      const durationMin = $("chgDurMin").value !== "" ? Number($("chgDurMin").value) : null;
+      state.manualCharges[state.activeChargeEditId] = { station, energyKwh, costChf, avgKw, durationMin };
+      D.saveManualCharges(state.manualCharges, isDemo());
+      closeChargeModal();
+      loadActiveDataset(true);
+      showBanner("Manuelle Ladekosten gespeichert.", "success");
+    };
+    $("deleteChargeCostBtn").onclick = () => {
+      if (!state.activeChargeEditId) return;
+      delete state.manualCharges[state.activeChargeEditId];
+      D.saveManualCharges(state.manualCharges, isDemo());
+      closeChargeModal();
+      loadActiveDataset(true);
+      showBanner("Manueller Ladekosten-Eintrag entfernt.", "info");
+    };
+
+    $("closeDetailModalBtn").onclick = closeTripDetail;
+    $("detailModal").addEventListener("click", (e) => {
+      if (e.target === $("detailModal")) closeTripDetail();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeCategoryMenu();
+        if (!$("chargeModal").classList.contains("hidden")) closeChargeModal();
+        if (!$("detailModal").classList.contains("hidden")) closeTripDetail();
+        if (!$("syncModal").classList.contains("hidden")) closeSyncModal();
+      }
+    });
+  }
+
+  /* ---------- Bootstrap ---------- */
+  function init() {
+    state.geoCache = D.readJson(D.STORAGE_KEYS.geoCache, {});
+    state.classEnabled = localStorage.getItem(D.STORAGE_KEYS.classEnabled) === "true";
+    state.rawRealCsv = localStorage.getItem(D.STORAGE_KEYS.cachedCsv) || "";
+    state.realZaptecSessions = D.loadCachedZaptecSessions();
+
+    const savedSource = localStorage.getItem(D.STORAGE_KEYS.dataSource);
+    const hasToken = Boolean(D.loadToken());
+    if (savedSource === "real" || savedSource === "demo") {
+      state.dataSource = savedSource;
+    } else {
+      state.dataSource = (state.rawRealCsv || hasToken) ? "real" : "demo";
+    }
+
+    const repoCfg = D.loadRepoCfg();
+    $("cfgRepo").value = repoCfg.repo;
+    $("cfgPath").value = repoCfg.path;
+    $("cfgBranch").value = repoCfg.branch;
+    $("cfgRememberToken").checked = repoCfg.rememberToken !== false;
+    $("cfgToken").value = D.loadToken();
+
+    if (state.rawRealCsv) setSyncDot("ok");
+
+    wireEvents();
+    loadActiveDataset(false);
+
+    if (hasToken && !isDemo()) {
+      runGitHubSync(true);
+    }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  }
+
+  init();
+})();
