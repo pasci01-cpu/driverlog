@@ -33,7 +33,6 @@
     zaptecSessions: [],
     realZaptecSessions: [],
     manualCharges: {},
-    vehicleBadge: D.DEFAULT_VEHICLE_BADGE,
     activeChargeEditId: null,
     compareMode: "months", // "weeks" | "months" | "years"
     compareKeyA: "",
@@ -353,10 +352,6 @@
       let zapSourceNote = "";
       if (privRes && privRes.ok && privRes.config) {
         const privCfg = privRes.config;
-        if (typeof privCfg.vehicleBadge === "string") {
-          state.vehicleBadge = privCfg.vehicleBadge.trim();
-          D.saveVehicleBadge(state.vehicleBadge);
-        }
         if (privCfg.zaptecUrl) zapUrl = String(privCfg.zaptecUrl).trim();
         if (privCfg.zaptecPassword) {
           zapPwd = String(privCfg.zaptecPassword).trim();
@@ -403,13 +398,6 @@
 
   /* ---------- Render Header, Setup Status & Banners ---------- */
   function renderHeader() {
-    const badgeEl = $("vehicleBadge");
-    if (badgeEl) {
-      const txt = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : state.vehicleBadge;
-      badgeEl.textContent = txt;
-      badgeEl.classList.toggle("hidden", !txt);
-    }
-
     const toggleBtn = $("toggleClassBtn");
     toggleBtn.classList.toggle("active", state.classEnabled);
     toggleBtn.setAttribute("aria-pressed", String(state.classEnabled));
@@ -2137,7 +2125,6 @@
     $("cfgToken").value = D.loadToken();
 
     const zCfg = D.loadZaptecCfg();
-    $("cfgVehicleBadge").value = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : state.vehicleBadge;
     $("cfgZaptecUrl").value = zCfg.url;
     $("cfgZaptecUserFilter").value = zCfg.userFilter || "";
     $("cfgRememberZaptecPwd").checked = zCfg.rememberPassword !== false;
@@ -2561,7 +2548,6 @@
     const payload = {
       version: 3,
       exportedAt: new Date().toISOString(),
-      vehicleBadge: D.loadVehicleBadge(),
       tripMeta: D.loadTripMetaMap(false),
       manualCharges: D.loadManualCharges(false),
       customAliases: D.loadCustomAliases(false),
@@ -2582,10 +2568,6 @@
     reader.onload = () => {
       try {
         const data = JSON.parse(String(reader.result || "{}"));
-        if (typeof data.vehicleBadge === "string") {
-          state.vehicleBadge = data.vehicleBadge.trim();
-          D.saveVehicleBadge(state.vehicleBadge);
-        }
         if (data.tripMeta && typeof data.tripMeta === "object") {
           const merged = Object.assign({}, D.loadTripMetaMap(false), data.tripMeta);
           D.saveTripMetaMap(merged, false);
@@ -2685,11 +2667,6 @@
     $("switchRealFromDemo3").onclick = () => switchDataSource("real");
     $("setupBtn").onclick = openSyncModal;
     if ($("mobileSetupBtn")) $("mobileSetupBtn").onclick = openSyncModal;
-    $("cfgVehicleBadge").oninput = (e) => {
-      state.vehicleBadge = e.target.value.trim();
-      if (!state.demoLock) D.saveVehicleBadge(state.vehicleBadge);
-      renderHeader();
-    };
     $("exportCsvBtn").onclick = () => exportTrips("csv", "all", state.trips, null, "full");
     $("exportXlsxBtn").onclick = () => exportTrips("xlsx", "all", state.trips, null, "full");
     $("statsExportAllCsvBtn").onclick = () => {
@@ -2966,7 +2943,6 @@
     state.demoLock = Boolean(window.DRIVERSLOG_FORCE_DEMO) || params.get("demo") === "1" || params.get("demo") === "true";
 
     state.geoCache = D.readJson(D.STORAGE_KEYS.geoCache, {});
-    state.vehicleBadge = state.demoLock ? D.DEFAULT_VEHICLE_BADGE : D.loadVehicleBadge();
     const savedClass = localStorage.getItem(D.STORAGE_KEYS.classEnabled);
     state.classEnabled = state.demoLock
       ? (savedClass === null ? true : savedClass === "true")

@@ -18,23 +18,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="./styles.css?v=x540-5" />
+  <link rel="stylesheet" href="./styles.css?v=x540-6" />
 </head>
 <body>
   <header class="app-header">
     <div class="header-inner">
       <div class="header-top">
-        <div class="brand-wrap">
-          <span id="vehicleBadge" class="vehicle-plaque">GLC 400 4MATIC EQ</span>
-        </div>
-
         <div class="header-center">
           <div class="brand-logo-hero" aria-label="Fahrtenbuch">
             <img src="./icons/header-hero.png?v=x540" alt="Mercedes-Benz GLC EQ" />
           </div>
         </div>
-
-        <div class="header-actions" aria-hidden="true"></div>
       </div>
 
       <nav class="nav-tabs" aria-label="Hauptnavigation">
@@ -262,14 +256,6 @@
         <div class="detail-section">
           <h3 class="section-title">Ansicht &amp; Export</h3>
           <div class="setup-row">
-            <div style="flex:1; min-width:160px;">
-              <div style="font-weight:600; color:#fff;">Fahrzeug-Bezeichnung</div>
-              <div class="kpi-sub">Wird links im Header angezeigt (leer = ausblenden)</div>
-            </div>
-            <input id="cfgVehicleBadge" class="input" type="text" maxlength="40" placeholder="GLC 400 4MATIC EQ" style="width:190px; max-width:100%;" />
-          </div>
-
-          <div class="setup-row">
             <div>
               <div style="font-weight:600; color:#fff;">Fahrten-Klassifizierung</div>
               <div class="kpi-sub">Privat / Arbeitsweg / Geschäftlich einblenden</div>
@@ -479,7 +465,7 @@
   <div id="catMenuPopover" class="cat-menu-popover hidden" role="menu"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./data.js"></script>
-  <script src="./app.js?v=x540-5"></script>
+  <script src="./data.js?v=x540-6"></script>
+  <script src="./app.js?v=x540-6"></script>
 </body>
 </html>
