@@ -421,6 +421,10 @@
     $("switchRealFromDemo1").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo2").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo3").classList.toggle("hidden", state.demoLock);
+    const demoGuideBanner = $("demoGuideLinkBanner");
+    if (demoGuideBanner) demoGuideBanner.classList.toggle("hidden", !state.demoLock);
+    const setupDemoGuideRow = $("setupDemoGuideRow");
+    if (setupDemoGuideRow) setupDemoGuideRow.classList.toggle("hidden", !state.demoLock);
     if (state.demoLock) {
       const b1 = $("demoBannerLogbook").querySelector("span");
       if (b1) b1.innerHTML = "<strong>Fahrtenbuch Demo</strong> — interaktive Vorschau mit fiktiven Schweizer Beispieldaten.";

@@ -1,0 +1,455 @@
+# ==============================================================================
+# Mercedes-Benz GLC 400 4MATIC EQ – Fahrtenbuch & Telemetrie Package (Vorlage)
+# Datei: /config/packages/fahrtenbuch_ev.yaml
+#
+# Einrichtung:
+#   1. Ersetze überall "mein_glc_eq" durch deinen Fahrzeug-Präfix aus mbapi2020.
+#   2. Lege /config/push_fahrtenbuch.sh an (siehe README.md).
+#   3. Prüfe deine Wetter-Entity (Standard: weather.home).
+# ==============================================================================
+
+input_boolean:
+  fb_trip_active:
+    name: "FB Fahrt aktiv"
+    icon: mdi:car-electric
+  fb_precond_used:
+    name: "FB Vorklimatisierung vor Fahrt genutzt"
+    icon: mdi:hvac
+  fb_push_pending:
+    name: "FB GitHub Push ausstehend"
+    icon: mdi:cloud-upload-outline
+
+input_text:
+  fb_start_time:
+    name: "FB Startzeit"
+    max: 50
+  fb_start_zone:
+    name: "FB Startort"
+    max: 100
+  fb_weather_start:
+    name: "FB Wetter Start"
+    max: 50
+  fb_precond_mode:
+    name: "FB Vorklimatisierung Modus"
+    max: 50
+    initial: "off"
+
+input_number:
+  fb_start_km:
+    name: "FB Start-km"
+    min: 0
+    max: 999999
+    step: 0.1
+    mode: box
+  fb_start_alt:
+    name: "FB Starthöhe (m)"
+    min: -500
+    max: 5000
+    step: 1
+    mode: box
+  fb_start_soc:
+    name: "FB Start-SoC (%)"
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  fb_start_range:
+    name: "FB Start-Reichweite (km)"
+    min: 0
+    max: 1000
+    step: 1
+    mode: box
+  fb_start_batt_temp:
+    name: "FB Start-Batterietemp (°C)"
+    min: -40
+    max: 80
+    step: 0.1
+    mode: box
+  fb_start_ambient_temp:
+    name: "FB Start-Aussentemp (°C)"
+    min: -40
+    max: 60
+    step: 0.1
+    mode: box
+
+shell_command:
+  # Schreibt GPS-Zwischenpunkte für genaue Höhenprofile (auch bei Rundfahrten) in Datei (Spalte 39)
+  fb_track_reset: >-
+    python3 -c 'import sys; open("/config/.fb_current_track.txt","w",encoding="utf-8").write(sys.argv[1].strip())' "{{ point }}"
+  fb_track_append: >-
+    python3 -c 'import sys,os; p="/config/.fb_current_track.txt"; pt=sys.argv[1].strip(); cur=open(p,"r",encoding="utf-8").read().strip() if os.path.exists(p) else ""; pts=[x for x in cur.split("|") if x]; (not pts or pts[-1]!=pt) and len(pts)<60 and pts.append(pt); open(p,"w",encoding="utf-8").write("|".join(pts))' "{{ point }}"
+  append_fahrtenbuch_csv: >-
+    python3 -c 'import sys,os; p="/config/www/fahrtenbuch.csv"; tp="/config/.fb_current_track.txt"; tr=open(tp,"r",encoding="utf-8").read().strip() if os.path.exists(tp) else ""; base=" ".join(sys.argv[1].split()); drv=sys.argv[2].strip(); l=f"{base};{tr};{drv}"; nl=os.path.exists(p) and os.path.getsize(p)>0 and open(p,"rb").read()[-1:]!=b"\n"; f=open(p,"a",encoding="utf-8"); f.write(("\n" if nl else "")+l+"\n"); f.close(); print("OK:", p)' "{{ line }}" "{{ driven_min }}"
+  push_fahrtenbuch_github: "/bin/bash /config/push_fahrtenbuch.sh"
+
+automation:
+  # ----------------------------------------------------------------------------
+  # 0a. VORKLIMATISIERUNG ERKENNEN (APP-SOFORTSTART & GEPLANTE ABFAHRT)
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_track_preconditioning_on
+    alias: "Fahrtenbuch EV: Vorklimatisierung erkennen"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id:
+          - binary_sensor.mein_glc_eq_preclimate_status
+          - switch.mein_glc_eq_vorklimatisierung
+        to: "on"
+    action:
+      - service: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fb_precond_used
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_precond_mode
+        data:
+          value: >-
+            {% set pre_now = state_attr('binary_sensor.mein_glc_eq_preclimate_status', 'precondNow') | int(0) %}
+            {% set pre_act = state_attr('binary_sensor.mein_glc_eq_preclimate_status', 'precondActive') %}
+            {% if pre_now == 1 %}
+              on (App)
+            {% elif pre_act in [True, 'True', 'true', 1, '1'] %}
+              on (Timer)
+            {% else %}
+              on (App)
+            {% endif %}
+
+  # ----------------------------------------------------------------------------
+  # 0b. VORKLIMATISIERUNG NACH FAHRTENDE ZURÜCKSETZEN
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_reset_preconditioning
+    alias: "Fahrtenbuch EV: Vorklimatisierung zurücksetzen"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: sensor.mein_glc_eq_ignition_state
+        to: "0"
+        for:
+          minutes: 5
+    condition:
+      - condition: state
+        entity_id: binary_sensor.mein_glc_eq_preclimate_status
+        state: "off"
+    action:
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.fb_precond_used
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_precond_mode
+        data:
+          value: "off"
+
+  # ----------------------------------------------------------------------------
+  # 1. FAHRT START ERFASSEN
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_start
+    alias: "Fahrtenbuch EV: Fahrt Start erfassen"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: sensor.mein_glc_eq_ignition_state
+        to: "4"
+      - platform: numeric_state
+        entity_id: sensor.mein_glc_eq_speed
+        above: 5
+    condition:
+      - condition: state
+        entity_id: input_boolean.fb_trip_active
+        state: "off"
+    action:
+      - service: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fb_trip_active
+
+      - if:
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: binary_sensor.mein_glc_eq_preclimate_status
+                state: "on"
+              - condition: state
+                entity_id: switch.mein_glc_eq_vorklimatisierung
+                state: "on"
+        then:
+          - service: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fb_precond_used
+          - service: input_text.set_value
+            target:
+              entity_id: input_text.fb_precond_mode
+            data:
+              value: >-
+                {% set pre_now = state_attr('binary_sensor.mein_glc_eq_preclimate_status', 'precondNow') | int(0) %}
+                {% set pre_act = state_attr('binary_sensor.mein_glc_eq_preclimate_status', 'precondActive') %}
+                {% if pre_now == 1 %}
+                  on (App)
+                {% elif pre_act in [True, 'True', 'true', 1, '1'] %}
+                  on (Timer)
+                {% else %}
+                  on (App)
+                {% endif %}
+
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_start_time
+        data:
+          value: "{{ now().strftime('%Y-%m-%d %H:%M') }}"
+
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_start_zone
+        data:
+          value: >-
+            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+            {% set lat = state_attr(tracker, 'latitude') %}
+            {% set lon = state_attr(tracker, 'longitude') %}
+            {% if lat is not none and lon is not none %}
+              {{ lat | float | round(5) }}, {{ lon | float | round(5) }}
+            {% else %}
+              0, 0
+            {% endif %}
+
+      - service: shell_command.fb_track_reset
+        data:
+          point: >-
+            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+            {% set lat = state_attr(tracker, 'latitude') %}
+            {% set lon = state_attr(tracker, 'longitude') %}
+            {% if lat is not none and lon is not none %}
+              {{ lat | float | round(4) }},{{ lon | float | round(4) }}
+            {% endif %}
+
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_start_km
+        data:
+          value: "{{ states('sensor.mein_glc_eq_odometer') | float(0) | round(1) }}"
+
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_start_alt
+        data:
+          value: >-
+            {% set alt = state_attr('device_tracker.mein_glc_eq_device_tracker', 'altitude') %}
+            {{ alt | float(0) | round(0) if alt is not none else 0 }}
+
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_start_soc
+        data:
+          value: "{{ states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) }}"
+
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_start_range
+        data:
+          value: "{{ states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) }}"
+
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_start_batt_temp
+        data:
+          value: "{{ states('sensor.mein_glc_eq_battery_temperature') | float(0) | round(1) }}"
+
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_start_ambient_temp
+        data:
+          value: >-
+            {% set w = 'weather.home' if states('weather.home') not in ['unknown', 'unavailable', 'none'] else '' %}
+            {{ state_attr(w, 'temperature') | float(0) | round(1) if w != '' else 0 }}
+
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_weather_start
+        data:
+          value: >-
+            {% set w = 'weather.home' if states('weather.home') not in ['unknown', 'unavailable', 'none'] else '' %}
+            {{ states(w) if w != '' else 'unknown' }}
+
+  # ----------------------------------------------------------------------------
+  # 1b. GPS-ZWISCHENPUNKTE WÄHREND DER FAHRT SAMMELN (FÜR HÖHENPROFIL & ROUTE)
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_track_points
+    alias: "Fahrtenbuch EV: GPS Track-Points sammeln"
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/2"
+    condition:
+      - condition: state
+        entity_id: input_boolean.fb_trip_active
+        state: "on"
+    action:
+      - service: shell_command.fb_track_append
+        data:
+          point: >-
+            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+            {% set lat = state_attr(tracker, 'latitude') %}
+            {% set lon = state_attr(tracker, 'longitude') %}
+            {% if lat is not none and lon is not none %}
+              {{ lat | float | round(4) }},{{ lon | float | round(4) }}
+            {% endif %}
+
+  # ----------------------------------------------------------------------------
+  # 2. FAHRT ENDE & CSV SCHREIBEN (40 SPALTEN)
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_end
+    alias: "Fahrtenbuch EV: Fahrt Ende & CSV schreiben"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: sensor.mein_glc_eq_ignition_state
+        to: "0"
+        for:
+          minutes: 2
+    condition:
+      - condition: state
+        entity_id: input_boolean.fb_trip_active
+        state: "on"
+    variables:
+      battery_net_kwh: 94.0
+      start_dt_str: "{{ states('input_text.fb_start_time') }}"
+      end_dt_str: "{{ (now() - timedelta(minutes=2)).strftime('%Y-%m-%d %H:%M') }}"
+      start_ort: "{{ states('input_text.fb_start_zone') }}"
+      ziel_ort: >-
+        {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+        {% set lat = state_attr(tracker, 'latitude') %}
+        {% set lon = state_attr(tracker, 'longitude') %}
+        {% if lat is not none and lon is not none %}
+          {{ lat | float | round(5) }}, {{ lon | float | round(5) }}
+        {% else %}
+          0, 0
+        {% endif %}
+      start_km: "{{ states('input_number.fb_start_km') | float(0) | round(1) }}"
+      end_km: "{{ states('sensor.mein_glc_eq_odometer') | float(0) | round(1) }}"
+      dist_board: "{{ states('sensor.mein_glc_eq_distance_start') | float(0) | round(1) }}"
+      dist_odo: "{{ (end_km - start_km) | float(0) | round(1) }}"
+      dist_km: "{{ dist_board if dist_board > 0 else dist_odo }}"
+      driven_min: "{{ state_attr('sensor.mein_glc_eq_distance_start', 'drivenTimeStart') | int(0) }}"
+      s_alt: "{{ states('input_number.fb_start_alt') | float(0) | round(0) | int }}"
+      e_alt: >-
+        {% set alt = state_attr('device_tracker.mein_glc_eq_device_tracker', 'altitude') %}
+        {{ alt | float(0) | round(0) | int if alt is not none else 0 }}
+      diff_alt: "{{ (e_alt - s_alt) | int }}"
+      s_soc: "{{ states('input_number.fb_start_soc') | float(0) | round(0) | int }}"
+      e_soc: "{{ states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) | int }}"
+      diff_soc: "{{ (e_soc - s_soc) | int }}"
+      energy_kwh: "{{ ((s_soc - e_soc) / 100.0 * battery_net_kwh) | round(2) }}"
+      cons_soc_100: >-
+        {% if dist_km > 0 and energy_kwh > 0 %}
+          {{ (energy_kwh / dist_km * 100.0) | round(1) }}
+        {% else %}
+          0.0
+        {% endif %}
+      cons_board_start: "{{ states('sensor.mein_glc_eq_electric_consumption_start') | float(0) | round(1) }}"
+      cons_board_reset: "{{ states('sensor.mein_glc_eq_electric_consumption_reset') | float(0) | round(1) }}"
+      s_range: "{{ states('input_number.fb_start_range') | float(0) | round(0) | int }}"
+      e_range: "{{ states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) | int }}"
+      diff_range: "{{ (e_range - s_range) | int }}"
+      s_btemp: "{{ states('input_number.fb_start_batt_temp') | float(0) | round(1) }}"
+      e_btemp: "{{ states('sensor.mein_glc_eq_battery_temperature') | float(0) | round(1) }}"
+      precond: >-
+        {% if is_state('input_boolean.fb_precond_used', 'on') %}
+          {{ states('input_text.fb_precond_mode') }}
+        {% else %}
+          off
+        {% endif %}
+      avg_spd: "{{ states('sensor.mein_glc_eq_average_speed_start') | float(0) | round(0) | int }}"
+      s_atemp: "{{ states('input_number.fb_start_ambient_temp') | float(0) | round(1) }}"
+      e_atemp: >-
+        {% set w = 'weather.home' if states('weather.home') not in ['unknown', 'unavailable', 'none'] else '' %}
+        {{ state_attr(w, 'temperature') | float(0) | round(1) if w != '' else 0 }}
+      weather_cond: >-
+        {% set w = 'weather.home' if states('weather.home') not in ['unknown', 'unavailable', 'none'] else '' %}
+        {{ states(w) if w != '' else 'unknown' }}
+
+    action:
+      - service: shell_command.fb_track_append
+        data:
+          point: >-
+            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+            {% set lat = state_attr(tracker, 'latitude') %}
+            {% set lon = state_attr(tracker, 'longitude') %}
+            {% if lat is not none and lon is not none %}
+              {{ lat | float | round(4) }},{{ lon | float | round(4) }}
+            {% endif %}
+
+      # Nur loggen, wenn mindestens 0.5 km gefahren wurde
+      - if:
+          - condition: template
+            value_template: "{{ dist_km | float(0) >= 0.5 }}"
+        then:
+          - service: shell_command.append_fahrtenbuch_csv
+            data:
+              driven_min: "{{ driven_min }}"
+              line: >-
+                {{ start_dt_str }};{{ end_dt_str }};{{ start_ort }};{{ ziel_ort }};{{ start_km }};{{ end_km }};{{ dist_km }};{{ s_alt }};{{ e_alt }};{{ diff_alt }};{{ s_soc }};{{ e_soc }};{{ diff_soc }};{{ energy_kwh }};{{ cons_soc_100 }};{{ cons_board_start }};{{ cons_board_reset }};{{ s_range }};{{ e_range }};{{ diff_range }};{{ s_btemp }};{{ e_btemp }};{{ precond }};{{ avg_spd }};0;0;0;0;0;0;0;0;0;off;0;{{ s_atemp }};{{ e_atemp }};{{ weather_cond }}
+
+          - service: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fb_push_pending
+
+          - service: shell_command.push_fahrtenbuch_github
+            response_variable: push_result
+            continue_on_error: true
+
+          - if:
+              - condition: template
+                value_template: "{{ (push_result.returncode | default(1) | int) == 0 }}"
+            then:
+              - service: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.fb_push_pending
+              - service: persistent_notification.dismiss
+                data:
+                  notification_id: fahrtenbuch_github_push_error
+            else:
+              - service: persistent_notification.create
+                data:
+                  notification_id: fahrtenbuch_github_push_error
+                  title: "Fahrtenbuch GitHub Push fehlgeschlagen"
+                  message: "Exit-Code {{ push_result.returncode | default('?') }} bei Fahrt bis {{ end_dt_str }}."
+
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.fb_trip_active
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.fb_precond_used
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_precond_mode
+        data:
+          value: "off"
+
+  # ----------------------------------------------------------------------------
+  # 3. RETRY FÜR AUSSTEHENDEN GITHUB-PUSH (ALLE 15 MINUTEN)
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_retry_push
+    alias: "Fahrtenbuch EV: GitHub Push nachholen"
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/15"
+      - platform: homeassistant
+        event: start
+    condition:
+      - condition: state
+        entity_id: input_boolean.fb_push_pending
+        state: "on"
+    action:
+      - service: shell_command.push_fahrtenbuch_github
+        response_variable: push_result
+        continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ (push_result.returncode | default(1) | int) == 0 }}"
+        then:
+          - service: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.fb_push_pending
+          - service: persistent_notification.dismiss
+            data:
+              notification_id: fahrtenbuch_github_push_error

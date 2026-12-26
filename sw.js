@@ -1,10 +1,10 @@
-const CACHE_NAME = "driverslog-v15";
+const CACHE_NAME = "driverslog-v16";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=x540-6",
-  "./app.js?v=x540-6",
-  "./data.js?v=x540-6",
+  "./styles.css?v=x540-7",
+  "./app.js?v=x540-7",
+  "./data.js?v=x540-7",
   "./manifest.webmanifest?v=x540",
   "./icons/favicon-32.png?v=x540",
   "./icons/header-hero.png?v=x540",
