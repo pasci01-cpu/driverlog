@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="./styles.css?v=x540-9" />
+  <link rel="stylesheet" href="./styles.css?v=x540-10" />
 </head>
 <body>
   <header class="app-header">
@@ -239,6 +239,32 @@
             <div id="leasingSollMarker" class="leasing-soll-marker" style="left:0%" title="Pro-rata Soll-Stand"></div>
           </div>
           <div id="leasingBarLabels" class="leasing-bar-labels tabular"></div>
+        </div>
+      </div>
+
+      <!-- Wöchentlicher Leasing-Verlauf (Abweichung & Hochrechnung) -->
+      <div class="leasing-card">
+        <div class="compare-controls">
+          <div>
+            <h2 style="margin:0; font-size:15.5px; color:#fff;">Leasing-Verlauf (Woche für Woche)</h2>
+            <div id="leasingTrendSub" class="kpi-sub" style="margin-top:2px;">Entwicklung von Abweichung, Hochrechnung &amp; Wochen-km über die Zeit</div>
+          </div>
+          <div class="segmented" id="leasingChartModeSwitch" role="group" aria-label="Leasing-Grafik Modus">
+            <button type="button" data-leasing-chart="diff" class="active">Abweichung</button>
+            <button type="button" data-leasing-chart="proj">Hochrechnung</button>
+            <button type="button" data-leasing-chart="week">Wochen-km</button>
+          </div>
+        </div>
+
+        <div id="leasingTrendChart" class="leasing-chart-shell"></div>
+        <div id="leasingWeekFocus" class="leasing-focus-bar tabular hidden"></div>
+
+        <div class="leasing-history-wrap">
+          <div class="section-head-row">
+            <h3 class="section-title" style="margin:0;">Wochen-Übersicht (Δ zur Vorwoche)</h3>
+            <button id="toggleAllLeasingWeeksBtn" class="mini-export-btn hidden" type="button"></button>
+          </div>
+          <div id="leasingWeeklyList" class="leasing-week-list"></div>
         </div>
       </div>
     </section>
@@ -476,7 +502,7 @@
   <div id="catMenuPopover" class="cat-menu-popover hidden" role="menu"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./data.js?v=x540-9"></script>
-  <script src="./app.js?v=x540-9"></script>
+  <script src="./data.js?v=x540-10"></script>
+  <script src="./app.js?v=x540-10"></script>
 </body>
 </html>

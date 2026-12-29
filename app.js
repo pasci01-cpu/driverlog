@@ -37,6 +37,9 @@
     compareMode: "months", // "weeks" | "months" | "years"
     compareKeyA: "",
     compareKeyB: "",
+    leasingChartMode: "diff", // "diff" | "proj" | "week"
+    selectedLeasingWeekKey: null,
+    showAllLeasingWeeks: false,
     tripMeta: {},
     aliases: [],
     geoCache: {},
@@ -1672,6 +1675,317 @@
       <span>Soll-Marke: <strong>${D.formatSwissInt(sollKm)} km</strong> (${sollPct.toFixed(1)}%)</span>
       <span>Gesamt: <strong>${D.formatSwissInt(totalQuotaKm)} km</strong></span>
     `;
+
+    renderLeasingTrend(startDt, endDt, startKm, annualKm, totalDays);
+  }
+
+  function buildLeasingWeeklySeries(startDt, endDt, startKm, annualKm, totalDays) {
+    const eligible = state.trips
+      .filter((t) => t.startDt >= startDt)
+      .slice()
+      .sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
+
+    const weeksAsc = buildWeeksList(eligible).reverse();
+    const weeklyBudgetKm = annualKm / 52.1786;
+    const yearsSet = new Set(weeksAsc.map((w) => w.monday.getFullYear()));
+    const multiYear = yearsSet.size > 1;
+
+    const points = [];
+    let runningOdo = startKm;
+
+    for (const w of weeksAsc) {
+      const sorted = w.trips.slice().sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
+      const weekKm = sorted.reduce((acc, t) => acc + (t.distKm || 0), 0);
+      const lastWithOdo = sorted.slice().reverse().find((t) => t.endKm !== null);
+      const lastTrip = sorted[sorted.length - 1];
+      const odo = lastWithOdo ? lastWithOdo.endKm : (runningOdo + weekKm);
+      runningOdo = odo;
+
+      const refDt = lastTrip.endDt || lastTrip.startDt;
+      const drivenKm = Math.max(0, odo - startKm);
+      const elapsedDays = Math.max(1, Math.min(totalDays, (refDt.getTime() - startDt.getTime()) / 86400000));
+      const sollKm = (elapsedDays / 365.25) * annualKm;
+      const diffKm = drivenKm - sollKm;
+      const projectedAnnualKm = (drivenKm / elapsedDays) * 365.25;
+      const shortLabel = multiYear
+        ? `KW ${w.kw}/${String(w.monday.getFullYear()).slice(-2)}`
+        : `KW ${w.kw}`;
+
+      points.push({
+        weekKey: w.weekKey,
+        kw: w.kw,
+        monday: w.monday,
+        shortLabel,
+        rangeLabel: D.getWeekRangeLabel(w.monday),
+        tripCount: sorted.length,
+        weekKm,
+        weeklyBudgetKm,
+        odo,
+        drivenKm,
+        sollKm,
+        diffKm,
+        projectedAnnualKm,
+        wowDiffKm: null,
+        wowProjKm: null
+      });
+    }
+
+    for (let i = 1; i < points.length; i++) {
+      points[i].wowDiffKm = points[i].diffKm - points[i - 1].diffKm;
+      points[i].wowProjKm = points[i].projectedAnnualKm - points[i - 1].projectedAnnualKm;
+    }
+
+    return points;
+  }
+
+  function renderLeasingTrendChartSvg(points, mode, annualKm, selectedKey) {
+    const W = 760;
+    const H = 216;
+    const padL = 62;
+    const padR = 18;
+    const padT = 18;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const n = points.length;
+
+    const weeklyBudget = annualKm / 52.1786;
+    const vals = points.map((p) => (mode === "diff" ? p.diffKm : (mode === "proj" ? p.projectedAnnualKm : p.weekKm)));
+    const refLineVal = mode === "diff" ? 0 : (mode === "proj" ? annualKm : weeklyBudget);
+
+    let minV = Math.min(refLineVal, ...vals);
+    let maxV = Math.max(refLineVal, ...vals);
+    if (mode === "week") minV = 0;
+
+    const rawSpan = maxV - minV;
+    const padVal = rawSpan < 1 ? Math.max(100, Math.abs(refLineVal) * 0.15) : rawSpan * 0.16;
+    minV = mode === "week" ? 0 : (minV - padVal);
+    maxV = maxV + padVal;
+    const span = Math.max(1, maxV - minV);
+
+    const xAt = (i) => (n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
+    const yAt = (v) => padT + (1 - (v - minV) / span) * plotH;
+
+    // 4 horizontal gridlines
+    const gridLines = [];
+    for (let g = 0; g <= 3; g++) {
+      const val = minV + (g / 3) * span;
+      const y = yAt(val);
+      const lbl = mode === "diff"
+        ? `${val > 0 ? "+" : ""}${D.formatSwissInt(val)}`
+        : D.formatSwissInt(val);
+      gridLines.push(`
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#1e293b" stroke-width="1" />
+        <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10.5" font-family="Inter,system-ui,sans-serif">${lbl}</text>
+      `);
+    }
+
+    // Reference line (0 km Soll / Kontingent km/J / Wochenbudget)
+    const yRef = yAt(refLineVal);
+    const refLabel = mode === "diff"
+      ? "Soll (0 km)"
+      : (mode === "proj" ? `Kontingent (${D.formatSwissInt(annualKm)} km/J)` : `Budget (${D.formatSwissInt(weeklyBudget)} km/Wo)`);
+    const refSvg = `
+      <line x1="${padL}" y1="${yRef.toFixed(1)}" x2="${W - padR}" y2="${yRef.toFixed(1)}" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5 4" />
+      <text x="${W - padR - 4}" y="${Math.max(padT + 10, yRef - 5).toFixed(1)}" text-anchor="end" fill="#cbd5e1" font-size="10.5" font-weight="600" font-family="Inter,system-ui,sans-serif">${refLabel}</text>
+    `;
+
+    // X-axis tick labels (up to 8 evenly spaced labels)
+    const maxLabels = 8;
+    const step = n <= maxLabels ? 1 : Math.ceil((n - 1) / (maxLabels - 1));
+    const xLabels = [];
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || i === n - 1 || i % step === 0) {
+        const x = xAt(i);
+        xLabels.push(`<text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-size="10.5" font-family="Inter,system-ui,sans-serif">${esc(points[i].shortLabel)}</text>`);
+      }
+    }
+
+    let seriesSvg = "";
+    if (mode === "week") {
+      const slotW = n === 1 ? 56 : Math.min(44, (plotW / n) * 0.68);
+      const yBase = yAt(0);
+      seriesSvg = points.map((p, i) => {
+        const cx = xAt(i);
+        const y = yAt(p.weekKm);
+        const h = Math.max(2, yBase - y);
+        const over = p.weekKm > p.weeklyBudgetKm;
+        const fill = over ? "#f59e0b" : "#00adef";
+        const isSel = p.weekKey === selectedKey;
+        return `
+          <g class="leasing-pt-hit" data-leasing-week="${esc(p.weekKey)}">
+            <rect x="${(cx - slotW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${slotW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" fill-opacity="${isSel ? "1" : "0.78"}" stroke="${isSel ? "#ffffff" : "none"}" stroke-width="${isSel ? "1.6" : "0"}" />
+            <title>${esc(p.shortLabel)} (${esc(p.rangeLabel)}): ${D.formatSwissDecimal(p.weekKm, 1)} km</title>
+          </g>
+        `;
+      }).join("");
+    } else {
+      const coords = points.map((p, i) => [xAt(i), yAt(mode === "diff" ? p.diffKm : p.projectedAnnualKm)]);
+      const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ");
+      const refRatio = Math.max(0, Math.min(1, (yRef - padT) / plotH));
+      const areaPath = n >= 2
+        ? `${linePath} L${coords[n - 1][0].toFixed(1)},${yRef.toFixed(1)} L${coords[0][0].toFixed(1)},${yRef.toFixed(1)} Z`
+        : "";
+
+      const gradId = `leasingGrad_${mode}`;
+      const defs = `
+        <defs>
+          <linearGradient id="${gradId}" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#f87171" stop-opacity="0.34" />
+            <stop offset="${(refRatio * 100).toFixed(1)}%" stop-color="#f59e0b" stop-opacity="0.08" />
+            <stop offset="${(refRatio * 100).toFixed(1)}%" stop-color="#10b981" stop-opacity="0.08" />
+            <stop offset="100%" stop-color="#10b981" stop-opacity="0.34" />
+          </linearGradient>
+        </defs>
+      `;
+
+      const dots = points.map((p, i) => {
+        const [cx, cy] = coords[i];
+        const over = mode === "diff" ? p.diffKm > 0 : p.projectedAnnualKm > annualKm;
+        const severelyOver = mode === "diff" ? p.diffKm > 300 : p.projectedAnnualKm > annualKm * 1.05;
+        const col = severelyOver ? "#f87171" : (over ? "#fbbf24" : "#34d399");
+        const isSel = p.weekKey === selectedKey;
+        const r = isSel ? 5.5 : (n > 20 ? 3.2 : 4.2);
+        return `
+          <g class="leasing-pt-hit" data-leasing-week="${esc(p.weekKey)}">
+            <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="12" fill="transparent" />
+            <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${col}" stroke="${isSel ? "#ffffff" : "#0b111a"}" stroke-width="${isSel ? "2.2" : "1.5"}" />
+            <title>${esc(p.shortLabel)} (${esc(p.rangeLabel)}): ${mode === "diff" ? `${p.diffKm >= 0 ? "+" : ""}${D.formatSwissInt(p.diffKm)} km` : `${D.formatSwissInt(p.projectedAnnualKm)} km/J`}</title>
+          </g>
+        `;
+      }).join("");
+
+      seriesSvg = `
+        ${defs}
+        ${areaPath ? `<path d="${areaPath}" fill="url(#${gradId})" />` : ""}
+        ${n >= 2 ? `<path d="${linePath}" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />` : ""}
+        ${dots}
+      `;
+    }
+
+    return `
+      <svg class="leasing-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Wöchentlicher Leasing-Verlauf">
+        ${gridLines.join("")}
+        ${refSvg}
+        ${seriesSvg}
+        ${xLabels.join("")}
+      </svg>
+    `;
+  }
+
+  function renderLeasingTrend(startDt, endDt, startKm, annualKm, totalDays) {
+    document.querySelectorAll("#leasingChartModeSwitch button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.leasingChart === state.leasingChartMode);
+    });
+
+    const chartBox = $("leasingTrendChart");
+    const focusBox = $("leasingWeekFocus");
+    const listBox = $("leasingWeeklyList");
+    const toggleBtn = $("toggleAllLeasingWeeksBtn");
+    const subEl = $("leasingTrendSub");
+    if (!chartBox || !listBox) return;
+
+    const points = buildLeasingWeeklySeries(startDt, endDt, startKm, annualKm, totalDays);
+    if (points.length === 0) {
+      chartBox.innerHTML = `<div class="kpi-sub" style="padding:10px 4px;">Noch keine Fahrten seit Vertragsbeginn (${D.formatDateCH(startDt)}) vorhanden.</div>`;
+      if (focusBox) focusBox.classList.add("hidden");
+      listBox.innerHTML = "";
+      if (toggleBtn) toggleBtn.classList.add("hidden");
+      return;
+    }
+
+    const latest = points[points.length - 1];
+    if (!state.selectedLeasingWeekKey || !points.some((p) => p.weekKey === state.selectedLeasingWeekKey)) {
+      state.selectedLeasingWeekKey = latest.weekKey;
+    }
+    const activePt = points.find((p) => p.weekKey === state.selectedLeasingWeekKey) || latest;
+
+    if (subEl) {
+      const budgetWo = D.formatSwissInt(annualKm / 52.1786);
+      subEl.textContent = `${points.length} ${points.length === 1 ? "erfasste Woche" : "erfasste Wochen"} • Wochenbudget: ${budgetWo} km/Wo${points.length < 2 ? " • Mit jeder neuen Woche wächst die Verlaufskurve automatisch" : ""}`;
+    }
+
+    chartBox.innerHTML = renderLeasingTrendChartSvg(points, state.leasingChartMode, annualKm, activePt.weekKey);
+
+    // Selected week focus readout
+    if (focusBox) {
+      const diffCol = activePt.diffKm > 300 ? "#f87171" : (activePt.diffKm > 0 ? "#fbbf24" : "#34d399");
+      const diffStr = `${activePt.diffKm >= 0 ? "+" : ""}${D.formatSwissInt(activePt.diffKm)} km`;
+      let wowHtml = `<span class="wow-badge neutral">1. erfasste Woche</span>`;
+      if (activePt.wowDiffKm !== null) {
+        const wCls = activePt.wowDiffKm < -5 ? "good" : (activePt.wowDiffKm > 5 ? "warn" : "neutral");
+        const wSign = activePt.wowDiffKm > 0 ? "+" : "";
+        wowHtml = `<span class="wow-badge ${wCls}">Δ Vorwoche: ${wSign}${D.formatSwissInt(activePt.wowDiffKm)} km</span>`;
+      }
+      focusBox.innerHTML = `
+        <div>
+          <strong style="color:#fff;">${esc(activePt.shortLabel)}</strong>
+          <span style="color:var(--text-secondary);"> (${esc(activePt.rangeLabel)})</span>
+        </div>
+        <div class="leasing-focus-metrics">
+          <span>Gefahren: <strong>${D.formatSwissDecimal(activePt.weekKm, 1)} km</strong></span>
+          <span>Abweichung: <strong style="color:${diffCol};">${diffStr}</strong></span>
+          ${wowHtml}
+          <span>Hochrechnung: <strong style="color:var(--accent-bright);">${D.formatSwissInt(activePt.projectedAnnualKm)} km/J</strong></span>
+        </div>
+      `;
+      focusBox.classList.remove("hidden");
+    }
+
+    // Weekly history list (newest first)
+    const desc = points.slice().reverse();
+    const limit = state.showAllLeasingWeeks ? desc.length : 8;
+    const shown = desc.slice(0, limit);
+
+    if (toggleBtn) {
+      if (desc.length > 8) {
+        toggleBtn.classList.remove("hidden");
+        toggleBtn.textContent = state.showAllLeasingWeeks ? "Weniger anzeigen" : `Alle ${desc.length} Wochen anzeigen`;
+      } else {
+        toggleBtn.classList.add("hidden");
+      }
+    }
+
+    const headRow = `
+      <div class="leasing-week-head">
+        <span>Kalenderwoche</span>
+        <span class="leasing-col-num">Gefahren</span>
+        <span class="leasing-col-num">Abweichung</span>
+        <span class="leasing-col-num">Δ Vorwoche</span>
+        <span class="leasing-col-num">Hochrechnung</span>
+      </div>
+    `;
+
+    const rowsHtml = shown.map((p) => {
+      const isSel = p.weekKey === activePt.weekKey;
+      const diffCol = p.diffKm > 300 ? "#f87171" : (p.diffKm > 0 ? "#fbbf24" : "#34d399");
+      const diffStr = `${p.diffKm >= 0 ? "+" : ""}${D.formatSwissInt(p.diffKm)} km`;
+      let wowBadge = `<span class="wow-badge neutral">Start</span>`;
+      if (p.wowDiffKm !== null) {
+        const cls = p.wowDiffKm < -5 ? "good" : (p.wowDiffKm > 5 ? "warn" : "neutral");
+        const sign = p.wowDiffKm > 0 ? "+" : "";
+        wowBadge = `<span class="wow-badge ${cls}">${sign}${D.formatSwissInt(p.wowDiffKm)} km</span>`;
+      }
+      return `
+        <div class="leasing-week-row tabular${isSel ? " selected" : ""}" data-leasing-week="${esc(p.weekKey)}" role="button" tabindex="0">
+          <div style="min-width:0;">
+            <strong style="color:#fff;">${esc(p.shortLabel)}</strong>
+            <span class="kpi-sub" style="margin-left:5px;">${esc(p.rangeLabel)}</span>
+          </div>
+          <span class="leasing-col-num leasing-desktop-cell">${D.formatSwissDecimal(p.weekKm, 1)} km</span>
+          <span class="leasing-col-num leasing-desktop-cell" style="color:${diffCol}; font-weight:600;">${diffStr}</span>
+          <span class="leasing-col-num">${wowBadge}</span>
+          <span class="leasing-col-num leasing-desktop-cell" style="color:var(--accent-bright); font-weight:600;">${D.formatSwissInt(p.projectedAnnualKm)} km/J</span>
+          <div class="leasing-mobile-meta">
+            <span>Gefahren: <strong>${D.formatSwissDecimal(p.weekKm, 1)} km</strong></span>
+            <span>Abw.: <strong style="color:${diffCol};">${diffStr}</strong></span>
+            <span style="color:var(--accent-bright); font-weight:600;">${D.formatSwissInt(p.projectedAnnualKm)} km/J</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    listBox.innerHTML = headRow + rowsHtml;
   }
 
   function renderStatsTab() {
@@ -2827,6 +3141,28 @@
       state.leasingCfg = Object.assign({}, isDemo() ? D.DEMO_LEASING_CFG : D.DEFAULT_LEASING_CFG);
       D.saveLeasingCfg(state.leasingCfg, isDemo());
       renderStatsTab();
+    };
+    $("leasingChartModeSwitch").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-leasing-chart]");
+      if (!btn) return;
+      state.leasingChartMode = btn.dataset.leasingChart;
+      renderLeasingTracker();
+    });
+    $("leasingTrendChart").addEventListener("click", (e) => {
+      const pt = e.target.closest("[data-leasing-week]");
+      if (!pt) return;
+      state.selectedLeasingWeekKey = pt.dataset.leasingWeek;
+      renderLeasingTracker();
+    });
+    $("leasingWeeklyList").addEventListener("click", (e) => {
+      const row = e.target.closest("[data-leasing-week]");
+      if (!row) return;
+      state.selectedLeasingWeekKey = row.dataset.leasingWeek;
+      renderLeasingTracker();
+    });
+    $("toggleAllLeasingWeeksBtn").onclick = () => {
+      state.showAllLeasingWeeks = !state.showAllLeasingWeeks;
+      renderLeasingTracker();
     };
     $("statsPeriodSelect").onchange = (e) => {
       state.statsPeriod = e.target.value;
