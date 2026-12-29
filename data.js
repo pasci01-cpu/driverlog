@@ -835,11 +835,14 @@
       const trackPoints = parseTrackPoints(cols[38]);
 
       // Optional 40th column: exact driving time in minutes from GLC distance_start.drivenTimeStart
+      // Mercedes only resets drivenTimeStart after >4h standstill, so ignore cumulative values
+      // that exceed the actual clock span (endDt - startDt) by more than 2 minutes.
       const exactDrivenMin = parseNum(cols[39]);
-      const hasExactDrivenTime = exactDrivenMin !== null && exactDrivenMin > 0;
       const clockDurationMin = endDt && endDt >= startDt
         ? Math.max(1, Math.round((endDt.getTime() - startDt.getTime()) / 60000))
         : (avgSpeed && avgSpeed > 0 && distKm > 0 ? Math.max(1, Math.round((distKm / avgSpeed) * 60)) : null);
+      const hasExactDrivenTime = exactDrivenMin !== null && exactDrivenMin > 0 &&
+        (clockDurationMin === null || exactDrivenMin <= clockDurationMin + 2);
       const durationMin = hasExactDrivenTime ? Math.round(exactDrivenMin) : clockDurationMin;
 
       const displayCons = (consBoardStart !== null && consBoardStart > 0 && consBoardStart < 95)

@@ -2,6 +2,13 @@
 # Mercedes-Benz GLC 400 4MATIC EQ – Fahrtenbuch & Telemetrie Package (Vorlage)
 # Datei: /config/packages/fahrtenbuch_ev.yaml
 #
+# Ausfallsichere Version (v2):
+#   - Erkennt Fahrtstart über Zündung, Geschwindigkeit ODER Odometer-Anstieg
+#   - Fallback beim Abstellen: Loggt selbst verpasste Fahrten nach Funkloch/API-Aussetzer
+#   - Speichert Parkzustand (inkl. aktuellem SoC nach Laden) als präzise Basis
+#   - Plausibilitäts-Check für Bordcomputer-Distanz & Fahrzeit (4h-Reset-Schutz)
+#   - GPS-Track-Points (Spalte 39) & Fahrzeit (Spalte 40)
+#
 # Einrichtung:
 #   1. Ersetze überall "mein_glc_eq" durch deinen Fahrzeug-Präfix aus mbapi2020.
 #   2. Lege /config/push_fahrtenbuch.sh an (siehe README.md).
@@ -33,6 +40,9 @@ input_text:
     name: "FB Vorklimatisierung Modus"
     max: 50
     initial: "off"
+  fb_last_end_zone:
+    name: "FB Letzter Parkort"
+    max: 100
 
 input_number:
   fb_start_km:
@@ -71,9 +81,26 @@ input_number:
     max: 60
     step: 0.1
     mode: box
+  fb_last_end_km:
+    name: "FB Letzter Park-km"
+    min: 0
+    max: 999999
+    step: 0.1
+    mode: box
+  fb_last_end_soc:
+    name: "FB Letzter Park-SoC (%)"
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  fb_last_end_range:
+    name: "FB Letzte Park-Reichweite (km)"
+    min: 0
+    max: 1000
+    step: 1
+    mode: box
 
 shell_command:
-  # Schreibt GPS-Zwischenpunkte für genaue Höhenprofile (auch bei Rundfahrten) in Datei (Spalte 39)
   fb_track_reset: >-
     python3 -c 'import sys; open("/config/.fb_current_track.txt","w",encoding="utf-8").write(sys.argv[1].strip())' "{{ point }}"
   fb_track_append: >-
@@ -141,22 +168,90 @@ automation:
           value: "off"
 
   # ----------------------------------------------------------------------------
-  # 1. FAHRT START ERFASSEN
+  # 0c. PARKZUSTAND AKTUALISIEREN (FÜR LADE-SoC & AUSFALLSICHERES FALLBACK)
+  # ----------------------------------------------------------------------------
+  - id: fahrtenbuch_ev_update_parked_snapshot
+    alias: "Fahrtenbuch EV: Parkzustand merken"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id:
+          - sensor.mein_glc_eq_state_of_charge
+          - sensor.mein_glc_eq_range_electric
+      - platform: homeassistant
+        event: start
+    condition:
+      - condition: state
+        entity_id: input_boolean.fb_trip_active
+        state: "off"
+      - condition: template
+        value_template: >-
+          {% set odo = states('sensor.mein_glc_eq_odometer') | float(0) %}
+          {% set last_km = states('input_number.fb_last_end_km') | float(0) %}
+          {{ odo > 0 and (last_km == 0 or (odo - last_km) | abs <= 0.3) }}
+    action:
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_last_end_km
+        data:
+          value: "{{ states('sensor.mein_glc_eq_odometer') | float(0) | round(1) }}"
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_last_end_soc
+        data:
+          value: "{{ states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) }}"
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_last_end_range
+        data:
+          value: "{{ states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) }}"
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_last_end_zone
+        data:
+          value: >-
+            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+            {% set lat = state_attr(tracker, 'latitude') %}
+            {% set lon = state_attr(tracker, 'longitude') %}
+            {% if lat is not none and lon is not none %}
+              {{ lat | float | round(5) }}, {{ lon | float | round(5) }}
+            {% else %}
+              {{ states('input_text.fb_last_end_zone') }}
+            {% endif %}
+
+  # ----------------------------------------------------------------------------
+  # 1. FAHRT START ERFASSEN (INKL. ODOMETER-FALLBACK-TRIGGER)
   # ----------------------------------------------------------------------------
   - id: fahrtenbuch_ev_start
     alias: "Fahrtenbuch EV: Fahrt Start erfassen"
     mode: single
     trigger:
-      - platform: state
+      - id: ignition
+        platform: state
         entity_id: sensor.mein_glc_eq_ignition_state
         to: "4"
-      - platform: numeric_state
+      - id: speed
+        platform: numeric_state
         entity_id: sensor.mein_glc_eq_speed
         above: 5
+      - id: odometer
+        platform: state
+        entity_id: sensor.mein_glc_eq_odometer
     condition:
       - condition: state
         entity_id: input_boolean.fb_trip_active
         state: "off"
+      - condition: template
+        value_template: >-
+          {% if trigger.id == 'odometer' %}
+            {% set odo = states('sensor.mein_glc_eq_odometer') | float(0) %}
+            {% set last_km = states('input_number.fb_last_end_km') | float(0) %}
+            {{ odo > 0 and last_km > 0 and (odo - last_km) >= 0.5 }}
+          {% else %}
+            true
+          {% endif %}
+    variables:
+      from_odo_fallback: "{{ trigger.id == 'odometer' and (states('input_number.fb_last_end_km') | float(0) > 0) }}"
     action:
       - service: input_boolean.turn_on
         target:
@@ -194,37 +289,55 @@ automation:
         target:
           entity_id: input_text.fb_start_time
         data:
-          value: "{{ now().strftime('%Y-%m-%d %H:%M') }}"
+          value: >-
+            {% if from_odo_fallback %}
+              {{ (now() - timedelta(minutes=2)).strftime('%Y-%m-%d %H:%M') }}
+            {% else %}
+              {{ now().strftime('%Y-%m-%d %H:%M') }}
+            {% endif %}
 
       - service: input_text.set_value
         target:
           entity_id: input_text.fb_start_zone
         data:
           value: >-
-            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
-            {% set lat = state_attr(tracker, 'latitude') %}
-            {% set lon = state_attr(tracker, 'longitude') %}
-            {% if lat is not none and lon is not none %}
-              {{ lat | float | round(5) }}, {{ lon | float | round(5) }}
+            {% if from_odo_fallback and states('input_text.fb_last_end_zone') not in ['', 'unknown', 'unavailable'] %}
+              {{ states('input_text.fb_last_end_zone') }}
             {% else %}
-              0, 0
+              {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+              {% set lat = state_attr(tracker, 'latitude') %}
+              {% set lon = state_attr(tracker, 'longitude') %}
+              {% if lat is not none and lon is not none %}
+                {{ lat | float | round(5) }}, {{ lon | float | round(5) }}
+              {% else %}
+                0, 0
+              {% endif %}
             {% endif %}
 
       - service: shell_command.fb_track_reset
         data:
           point: >-
-            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
-            {% set lat = state_attr(tracker, 'latitude') %}
-            {% set lon = state_attr(tracker, 'longitude') %}
-            {% if lat is not none and lon is not none %}
-              {{ lat | float | round(4) }},{{ lon | float | round(4) }}
+            {% if from_odo_fallback and states('input_text.fb_last_end_zone') not in ['', 'unknown', 'unavailable'] %}
+              {{ states('input_text.fb_last_end_zone') | replace(' ', '') }}
+            {% else %}
+              {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+              {% set lat = state_attr(tracker, 'latitude') %}
+              {% set lon = state_attr(tracker, 'longitude') %}
+              {% if lat is not none and lon is not none %}
+                {{ lat | float | round(4) }},{{ lon | float | round(4) }}
+              {% endif %}
             {% endif %}
 
       - service: input_number.set_value
         target:
           entity_id: input_number.fb_start_km
         data:
-          value: "{{ states('sensor.mein_glc_eq_odometer') | float(0) | round(1) }}"
+          value: >-
+            {% if from_odo_fallback %}
+              {{ states('input_number.fb_last_end_km') | float(0) | round(1) }}
+            {% else %}
+              {{ states('sensor.mein_glc_eq_odometer') | float(0) | round(1) }}
+            {% endif %}
 
       - service: input_number.set_value
         target:
@@ -238,13 +351,23 @@ automation:
         target:
           entity_id: input_number.fb_start_soc
         data:
-          value: "{{ states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) }}"
+          value: >-
+            {% if from_odo_fallback %}
+              {{ states('input_number.fb_last_end_soc') | float(0) | round(0) }}
+            {% else %}
+              {{ states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) }}
+            {% endif %}
 
       - service: input_number.set_value
         target:
           entity_id: input_number.fb_start_range
         data:
-          value: "{{ states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) }}"
+          value: >-
+            {% if from_odo_fallback %}
+              {{ states('input_number.fb_last_end_range') | float(0) | round(0) }}
+            {% else %}
+              {{ states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) }}
+            {% endif %}
 
       - service: input_number.set_value
         target:
@@ -269,7 +392,7 @@ automation:
             {{ states(w) if w != '' else 'unknown' }}
 
   # ----------------------------------------------------------------------------
-  # 1b. GPS-ZWISCHENPUNKTE WÄHREND DER FAHRT SAMMELN (FÜR HÖHENPROFIL & ROUTE)
+  # 1b. GPS-ZWISCHENPUNKTE WÄHREND DER FAHRT SAMMELN
   # ----------------------------------------------------------------------------
   - id: fahrtenbuch_ev_track_points
     alias: "Fahrtenbuch EV: GPS Track-Points sammeln"
@@ -293,7 +416,7 @@ automation:
             {% endif %}
 
   # ----------------------------------------------------------------------------
-  # 2. FAHRT ENDE & CSV SCHREIBEN (40 SPALTEN)
+  # 2. FAHRT ENDE & CSV SCHREIBEN (MIT FALLBACK FÜR VERPASSTEN START)
   # ----------------------------------------------------------------------------
   - id: fahrtenbuch_ev_end
     alias: "Fahrtenbuch EV: Fahrt Ende & CSV schreiben"
@@ -305,14 +428,43 @@ automation:
         for:
           minutes: 2
     condition:
-      - condition: state
-        entity_id: input_boolean.fb_trip_active
-        state: "on"
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: input_boolean.fb_trip_active
+            state: "on"
+          - condition: template
+            value_template: >-
+              {% set odo = states('sensor.mein_glc_eq_odometer') | float(0) %}
+              {% set last_km = states('input_number.fb_last_end_km') | float(0) %}
+              {{ odo > 0 and last_km > 0 and (odo - last_km) >= 0.5 }}
     variables:
+      was_active: "{{ is_state('input_boolean.fb_trip_active', 'on') }}"
       battery_net_kwh: 94.0
-      start_dt_str: "{{ states('input_text.fb_start_time') }}"
-      end_dt_str: "{{ (now() - timedelta(minutes=2)).strftime('%Y-%m-%d %H:%M') }}"
-      start_ort: "{{ states('input_text.fb_start_zone') }}"
+      end_dt_obj: "{{ now() - timedelta(minutes=2) }}"
+      end_dt_str: "{{ end_dt_obj.strftime('%Y-%m-%d %H:%M') }}"
+      driven_raw: "{{ state_attr('sensor.mein_glc_eq_distance_start', 'drivenTimeStart') | int(0) }}"
+      start_dt_str: >-
+        {% if was_active %}
+          {{ states('input_text.fb_start_time') }}
+        {% else %}
+          {% set est_min = driven_raw if (driven_raw > 0 and driven_raw <= 180) else 12 %}
+          {{ (end_dt_obj - timedelta(minutes=est_min)).strftime('%Y-%m-%d %H:%M') }}
+        {% endif %}
+      clock_min: >-
+        {% set st = strptime(start_dt_str, '%Y-%m-%d %H:%M', none) %}
+        {% if st is not none %}
+          {{ [1, ((end_dt_obj.replace(tzinfo=none) - st).total_seconds() / 60) | round(0) | int] | max }}
+        {% else %}
+          0
+        {% endif %}
+      driven_min: >-
+        {% if driven_raw > 0 and (clock_min == 0 or driven_raw <= clock_min + 2) %}
+          {{ driven_raw }}
+        {% else %}
+          0
+        {% endif %}
+      start_ort: "{{ states('input_text.fb_start_zone') if was_active else states('input_text.fb_last_end_zone') }}"
       ziel_ort: >-
         {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
         {% set lat = state_attr(tracker, 'latitude') %}
@@ -322,18 +474,22 @@ automation:
         {% else %}
           0, 0
         {% endif %}
-      start_km: "{{ states('input_number.fb_start_km') | float(0) | round(1) }}"
+      start_km: "{{ (states('input_number.fb_start_km') if was_active else states('input_number.fb_last_end_km')) | float(0) | round(1) }}"
       end_km: "{{ states('sensor.mein_glc_eq_odometer') | float(0) | round(1) }}"
-      dist_board: "{{ states('sensor.mein_glc_eq_distance_start') | float(0) | round(1) }}"
       dist_odo: "{{ (end_km - start_km) | float(0) | round(1) }}"
-      dist_km: "{{ dist_board if dist_board > 0 else dist_odo }}"
-      driven_min: "{{ state_attr('sensor.mein_glc_eq_distance_start', 'drivenTimeStart') | int(0) }}"
+      dist_board: "{{ states('sensor.mein_glc_eq_distance_start') | float(0) | round(1) }}"
+      dist_km: >-
+        {% if dist_board > 0 and (dist_odo <= 0 or (dist_board - dist_odo) | abs <= 1.5) %}
+          {{ dist_board }}
+        {% else %}
+          {{ dist_odo }}
+        {% endif %}
       s_alt: "{{ states('input_number.fb_start_alt') | float(0) | round(0) | int }}"
       e_alt: >-
         {% set alt = state_attr('device_tracker.mein_glc_eq_device_tracker', 'altitude') %}
         {{ alt | float(0) | round(0) | int if alt is not none else 0 }}
       diff_alt: "{{ (e_alt - s_alt) | int }}"
-      s_soc: "{{ states('input_number.fb_start_soc') | float(0) | round(0) | int }}"
+      s_soc: "{{ (states('input_number.fb_start_soc') if was_active else states('input_number.fb_last_end_soc')) | float(0) | round(0) | int }}"
       e_soc: "{{ states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) | int }}"
       diff_soc: "{{ (e_soc - s_soc) | int }}"
       energy_kwh: "{{ ((s_soc - e_soc) / 100.0 * battery_net_kwh) | round(2) }}"
@@ -345,7 +501,7 @@ automation:
         {% endif %}
       cons_board_start: "{{ states('sensor.mein_glc_eq_electric_consumption_start') | float(0) | round(1) }}"
       cons_board_reset: "{{ states('sensor.mein_glc_eq_electric_consumption_reset') | float(0) | round(1) }}"
-      s_range: "{{ states('input_number.fb_start_range') | float(0) | round(0) | int }}"
+      s_range: "{{ (states('input_number.fb_start_range') if was_active else states('input_number.fb_last_end_range')) | float(0) | round(0) | int }}"
       e_range: "{{ states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) | int }}"
       diff_range: "{{ (e_range - s_range) | int }}"
       s_btemp: "{{ states('input_number.fb_start_batt_temp') | float(0) | round(1) }}"
@@ -366,6 +522,14 @@ automation:
         {{ states(w) if w != '' else 'unknown' }}
 
     action:
+      - if:
+          - condition: template
+            value_template: "{{ not was_active }}"
+        then:
+          - service: shell_command.fb_track_reset
+            data:
+              point: "{{ start_ort | replace(' ', '') }}"
+
       - service: shell_command.fb_track_append
         data:
           point: >-
@@ -411,6 +575,28 @@ automation:
                   notification_id: fahrtenbuch_github_push_error
                   title: "Fahrtenbuch GitHub Push fehlgeschlagen"
                   message: "Exit-Code {{ push_result.returncode | default('?') }} bei Fahrt bis {{ end_dt_str }}."
+
+      # Neuen Parkzustand für nächste Fahrt / Fallback sichern
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_last_end_km
+        data:
+          value: "{{ end_km }}"
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_last_end_soc
+        data:
+          value: "{{ e_soc }}"
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.fb_last_end_range
+        data:
+          value: "{{ e_range }}"
+      - service: input_text.set_value
+        target:
+          entity_id: input_text.fb_last_end_zone
+        data:
+          value: "{{ ziel_ort }}"
 
       - service: input_boolean.turn_off
         target:
