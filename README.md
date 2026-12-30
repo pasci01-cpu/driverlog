@@ -32,7 +32,9 @@ Forke dieses Repository auf deinen eigenen GitHub-Account und aktiviere unter **
 1. Installiere in Home Assistant über **HACS** die Integration **MercedesME 2020 (`mbapi2020`)** und melde dich dort mit einem **separaten Mercedes-me-Konto** an.
 
    > [!IMPORTANT]
-   > **Separates Mercedes-me-Konto verwenden:** Lege für Home Assistant unbedingt ein eigenes, separates Mercedes-me-Konto an und gib diesem Konto im Mercedes-me-Portal als **Mitbenutzer** Zugriff auf dein Fahrzeug. So bleibt dein Hauptkonto in der Mercedes-App unberührt und wird nicht durch API-Abfragen beeinträchtigt oder abgemeldet.
+   > **Separates Mercedes-me-Konto & Websocket-Pause aktivieren:**
+   > - Lege für Home Assistant unbedingt ein eigenes, separates Mercedes-me-Konto an und gib diesem Konto im Mercedes-me-Portal als **Mitbenutzer** Zugriff auf dein Fahrzeug. So bleibt dein Hauptkonto in der Mercedes-App unberührt.
+   > - Aktiviere in den Optionen von `mbapi2020` (**Geräte & Dienste → MercedesME 2020 → Konfigurieren**) unbedingt die **„Tägliche Websocket-Pause“** für eine Nachtstunde (z. B. `22:00` oder `23:00`). Mercedes sperrt sonst den WebSocket nach 18 Stunden Dauerbetrieb mit `HTTP 429`, wodurch Sensoren still einfrieren.
 
 2. Notiere dir den Entity-Präfix deines Fahrzeugs in Home Assistant (z. B. `mein_glc_eq` aus `sensor.mein_glc_eq_odometer`).
 3. Kopiere die Vorlage [docs/fahrtenbuch_ev.example.yaml](docs/fahrtenbuch_ev.example.yaml) nach `/config/packages/fahrtenbuch_ev.yaml` und ersetze `mein_glc_eq` durch deinen Entity-Präfix.
