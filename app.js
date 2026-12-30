@@ -786,6 +786,41 @@
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
     const sortedDayTrips = dayObj.trips.slice().sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
 
+    let dayChargeBadge = "";
+    if (!isOpen) {
+      const dayCharges = sortedDayTrips.map((t) => chargeByBeforeTripId.get(t.id)).filter(Boolean);
+      if (dayCharges.length > 0) {
+        let totalKwh = 0;
+        let hasKwh = false;
+        let totalChf = 0;
+        let hasChf = false;
+        let totalSocDelta = 0;
+        for (const ev of dayCharges) {
+          const ci = ev.costInfo;
+          const kwh = ci && ci.energyKwh !== null ? ci.energyKwh : ev.estKwh;
+          if (kwh !== null && kwh !== undefined && kwh > 0) {
+            totalKwh += kwh;
+            hasKwh = true;
+          }
+          if (ci && ci.costChf !== null && ci.costChf !== undefined) {
+            totalChf += ci.costChf;
+            hasChf = true;
+          }
+          if (ev.socDelta !== null && ev.socDelta > 0) {
+            totalSocDelta += ev.socDelta;
+          }
+        }
+        const parts = [];
+        if (hasKwh) parts.push(`+${D.formatSwissDecimal(totalKwh, 1)} kWh`);
+        else if (totalSocDelta > 0) parts.push(`+${Math.round(totalSocDelta)}%`);
+        if (hasChf) parts.push(`CHF ${D.formatSwissDecimal(totalChf, 2)}`);
+        const countPrefix = dayCharges.length > 1 ? `${dayCharges.length}× ` : "";
+        if (parts.length > 0) {
+          dayChargeBadge = `<span class="day-charge-pill tabular">⚡ ${countPrefix}${parts.join(", ")}</span>`;
+        }
+      }
+    }
+
     return `
       <div class="group-card level-day${isOpen ? " open" : ""}">
         <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
@@ -793,6 +828,7 @@
             <span class="level-badge day">Tag</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
+            ${dayChargeBadge}
           </div>
           ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
         </button>
