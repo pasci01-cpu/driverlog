@@ -815,7 +815,8 @@
     const isOpen = state.openGroups.has(key);
     const stats = calcWeightedStats(dayObj.trips);
     const dateObj = dayObj.trips[0].startDt;
-    const title = `${D.formatWeekdayShort(dateObj)}, ${D.formatDateCH(dateObj)}`;
+    const weekday = D.formatWeekdayShort(dateObj);
+    const title = D.formatDateCH(dateObj);
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
     const sortedDayTrips = dayObj.trips.slice().sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
     const chargeBadge = renderGroupChargeBadge(sortedDayTrips, chargeByBeforeTripId, isOpen);
@@ -824,8 +825,8 @@
       <div class="group-card level-day${isOpen ? " open" : ""}">
         <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
           <div class="group-left">
-            <span class="level-badge day">Tag</span>
-            <span class="group-title">${title}</span>
+            <span class="level-badge day">${weekday}</span>
+            <span class="group-title tabular">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
           </div>
           <div class="group-right">
@@ -846,7 +847,7 @@
     const key = `week:${weekObj.weekKey}`;
     const isOpen = state.openGroups.has(key);
     const stats = calcWeightedStats(weekObj.trips);
-    const title = `KW ${weekObj.kw} • ${D.getWeekRangeLabel(weekObj.monday)}`;
+    const title = D.getWeekRangeLabel(weekObj.monday);
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
     const chargeBadge = renderGroupChargeBadge(weekObj.trips, chargeByBeforeTripId, isOpen);
 
@@ -855,7 +856,7 @@
         <button class="group-header" type="button" data-toggle-group="${key}" aria-expanded="${isOpen}">
           <div class="group-left">
             <span class="level-badge week">KW ${weekObj.kw}</span>
-            <span class="group-title">${title}</span>
+            <span class="group-title tabular">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
           </div>
           <div class="group-right">
