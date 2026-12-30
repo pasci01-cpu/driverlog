@@ -806,8 +806,8 @@
     else if (totalSocDelta > 0) parts.push(`+${Math.round(totalSocDelta)}%`);
     if (hasChf) parts.push(`CHF ${D.formatSwissDecimal(totalChf, 2)}`);
     if (parts.length === 0) return "";
-    const countPrefix = charges.length > 1 ? `${charges.length}× ` : "";
-    return `<span class="day-charge-pill tabular">⚡ ${countPrefix}${parts.join(", ")}</span>`;
+    const sessionCount = charges.reduce((acc, ev) => acc + ((ev.costInfo && ev.costInfo.sessionCount) || 1), 0);
+    return `<span class="day-charge-pill tabular">${sessionCount}× ⚡ ${parts.join(", ")}</span>`;
   }
 
   function renderDayCard(dayObj, chargeByBeforeTripId) {
@@ -827,9 +827,11 @@
             <span class="level-badge day">Tag</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
-            ${chargeBadge}
           </div>
-          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          <div class="group-right">
+            ${chargeBadge}
+            ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          </div>
         </button>
         ${isOpen ? `
           <div class="group-body trips-nested">
@@ -855,9 +857,11 @@
             <span class="level-badge week">KW ${weekObj.kw}</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
-            ${chargeBadge}
           </div>
-          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          <div class="group-right">
+            ${chargeBadge}
+            ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          </div>
         </button>
         ${isOpen ? `
           <div class="group-body nested">
@@ -883,9 +887,11 @@
             <span class="level-badge month">Monat</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
-            ${chargeBadge}
           </div>
-          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          <div class="group-right">
+            ${chargeBadge}
+            ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          </div>
         </button>
         ${isOpen ? `
           <div class="group-body nested">
@@ -910,9 +916,11 @@
             <span class="level-badge year">Jahr</span>
             <span class="group-title">${yearObj.yearKey}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
-            ${chargeBadge}
           </div>
-          ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          <div class="group-right">
+            ${chargeBadge}
+            ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
+          </div>
         </button>
         ${isOpen ? `
           <div class="group-body nested">

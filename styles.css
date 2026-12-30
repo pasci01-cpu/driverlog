@@ -806,14 +806,21 @@ body {
   gap: 10px;
   min-width: 0;
   flex: 1;
-  flex-wrap: wrap;
+}
+
+.group-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  flex-shrink: 0;
 }
 
 .day-charge-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: rgba(16, 185, 129, 0.14);
   border: 1px solid rgba(16, 185, 129, 0.34);
@@ -2163,6 +2170,12 @@ body {
   .group-left {
     padding-right: 22px;
     gap: 6px 7px;
+  }
+  .group-right {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
   }
   .day-charge-pill {
     font-size: 11px;
