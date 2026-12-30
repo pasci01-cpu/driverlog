@@ -777,6 +777,39 @@
     `;
   }
 
+  function renderGroupChargeBadge(trips, chargeByBeforeTripId, isOpen) {
+    if (isOpen) return "";
+    const charges = trips.map((t) => chargeByBeforeTripId.get(t.id)).filter(Boolean);
+    if (charges.length === 0) return "";
+    let totalKwh = 0;
+    let hasKwh = false;
+    let totalChf = 0;
+    let hasChf = false;
+    let totalSocDelta = 0;
+    for (const ev of charges) {
+      const ci = ev.costInfo;
+      const kwh = ci && ci.energyKwh !== null ? ci.energyKwh : ev.estKwh;
+      if (kwh !== null && kwh !== undefined && kwh > 0) {
+        totalKwh += kwh;
+        hasKwh = true;
+      }
+      if (ci && ci.costChf !== null && ci.costChf !== undefined) {
+        totalChf += ci.costChf;
+        hasChf = true;
+      }
+      if (ev.socDelta !== null && ev.socDelta > 0) {
+        totalSocDelta += ev.socDelta;
+      }
+    }
+    const parts = [];
+    if (hasKwh) parts.push(`+${D.formatSwissDecimal(totalKwh, 1)} kWh`);
+    else if (totalSocDelta > 0) parts.push(`+${Math.round(totalSocDelta)}%`);
+    if (hasChf) parts.push(`CHF ${D.formatSwissDecimal(totalChf, 2)}`);
+    if (parts.length === 0) return "";
+    const countPrefix = charges.length > 1 ? `${charges.length}× ` : "";
+    return `<span class="day-charge-pill tabular">⚡ ${countPrefix}${parts.join(", ")}</span>`;
+  }
+
   function renderDayCard(dayObj, chargeByBeforeTripId) {
     const key = `day:${dayObj.dateKey}`;
     const isOpen = state.openGroups.has(key);
@@ -785,41 +818,7 @@
     const title = `${D.formatWeekdayShort(dateObj)}, ${D.formatDateCH(dateObj)}`;
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
     const sortedDayTrips = dayObj.trips.slice().sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
-
-    let dayChargeBadge = "";
-    if (!isOpen) {
-      const dayCharges = sortedDayTrips.map((t) => chargeByBeforeTripId.get(t.id)).filter(Boolean);
-      if (dayCharges.length > 0) {
-        let totalKwh = 0;
-        let hasKwh = false;
-        let totalChf = 0;
-        let hasChf = false;
-        let totalSocDelta = 0;
-        for (const ev of dayCharges) {
-          const ci = ev.costInfo;
-          const kwh = ci && ci.energyKwh !== null ? ci.energyKwh : ev.estKwh;
-          if (kwh !== null && kwh !== undefined && kwh > 0) {
-            totalKwh += kwh;
-            hasKwh = true;
-          }
-          if (ci && ci.costChf !== null && ci.costChf !== undefined) {
-            totalChf += ci.costChf;
-            hasChf = true;
-          }
-          if (ev.socDelta !== null && ev.socDelta > 0) {
-            totalSocDelta += ev.socDelta;
-          }
-        }
-        const parts = [];
-        if (hasKwh) parts.push(`+${D.formatSwissDecimal(totalKwh, 1)} kWh`);
-        else if (totalSocDelta > 0) parts.push(`+${Math.round(totalSocDelta)}%`);
-        if (hasChf) parts.push(`CHF ${D.formatSwissDecimal(totalChf, 2)}`);
-        const countPrefix = dayCharges.length > 1 ? `${dayCharges.length}× ` : "";
-        if (parts.length > 0) {
-          dayChargeBadge = `<span class="day-charge-pill tabular">⚡ ${countPrefix}${parts.join(", ")}</span>`;
-        }
-      }
-    }
+    const chargeBadge = renderGroupChargeBadge(sortedDayTrips, chargeByBeforeTripId, isOpen);
 
     return `
       <div class="group-card level-day${isOpen ? " open" : ""}">
@@ -828,7 +827,7 @@
             <span class="level-badge day">Tag</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
-            ${dayChargeBadge}
+            ${chargeBadge}
           </div>
           ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
         </button>
@@ -847,6 +846,7 @@
     const stats = calcWeightedStats(weekObj.trips);
     const title = `KW ${weekObj.kw} • ${D.getWeekRangeLabel(weekObj.monday)}`;
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+    const chargeBadge = renderGroupChargeBadge(weekObj.trips, chargeByBeforeTripId, isOpen);
 
     return `
       <div class="group-card level-week${isOpen ? " open" : ""}">
@@ -855,6 +855,7 @@
             <span class="level-badge week">KW ${weekObj.kw}</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
+            ${chargeBadge}
           </div>
           ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
         </button>
@@ -873,6 +874,7 @@
     const stats = calcWeightedStats(monthObj.trips);
     const title = D.formatMonthName(monthObj.year, monthObj.monthIdx);
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+    const chargeBadge = renderGroupChargeBadge(monthObj.trips, chargeByBeforeTripId, isOpen);
 
     return `
       <div class="group-card level-month${isOpen ? " open" : ""}">
@@ -881,6 +883,7 @@
             <span class="level-badge month">Monat</span>
             <span class="group-title">${title}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
+            ${chargeBadge}
           </div>
           ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
         </button>
@@ -898,6 +901,7 @@
     const isOpen = state.openGroups.has(key);
     const stats = calcWeightedStats(yearObj.trips);
     const tripCountLabel = `${stats.count} ${stats.count === 1 ? "Fahrt" : "Fahrten"}`;
+    const chargeBadge = renderGroupChargeBadge(yearObj.trips, chargeByBeforeTripId, isOpen);
 
     return `
       <div class="group-card level-year${isOpen ? " open" : ""}">
@@ -906,6 +910,7 @@
             <span class="level-badge year">Jahr</span>
             <span class="group-title">${yearObj.yearKey}</span>
             <span class="group-meta tabular">• ${tripCountLabel}</span>
+            ${chargeBadge}
           </div>
           ${renderMetricGrid(stats.totalKm, stats.avgCons, true)}
         </button>
