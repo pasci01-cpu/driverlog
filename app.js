@@ -496,43 +496,7 @@
     updateGlobalSyncIndicator();
   }
 
-  /* ---------- Render Tab 1: KPIs & Classification ---------- */
-  function renderLogbookKpis(trips) {
-    const stats = calcWeightedStats(trips);
-    const first = trips[0];
-    const last = trips[trips.length - 1];
-
-    $("kpiDist").textContent = `${D.formatSwissDecimal(stats.totalKm, 1)} km`;
-    $("kpiDistSub").textContent = (first && last && first.startKm !== null && last.endKm !== null)
-      ? `${D.formatSwissInt(first.startKm)} → ${D.formatSwissInt(last.endKm)} km`
-      : "–";
-
-    $("kpiCons").textContent = stats.avgCons !== null ? `${D.formatSwissDecimal(stats.avgCons, 1)} kWh/100km` : "–";
-    $("kpiConsSub").textContent = stats.totalEnergy > 0
-      ? `Gesamtenergie: ${D.formatSwissDecimal(stats.totalEnergy, 1)} kWh`
-      : "Keine Verbrauchsdaten";
-
-    $("kpiTrips").textContent = `${stats.count} • ${D.formatDurationMin(stats.totalMin)}`;
-    $("kpiTripsSub").textContent = stats.count > 0
-      ? `Ø ${D.formatSwissDecimal(stats.totalKm / stats.count, 1)} km / Fahrt`
-      : "–";
-
-    const visibleIds = new Set(trips.map((t) => t.id));
-    const visibleCharges = state.chargingEvents.filter((c) => visibleIds.has(c.beforeTripId));
-    const pricedCharges = visibleCharges.filter((c) => c.costInfo && c.costInfo.costChf !== null);
-    const totalChf = pricedCharges.reduce((acc, c) => acc + c.costInfo.costChf, 0);
-    $("kpiCharges").textContent = pricedCharges.length > 0
-      ? `${visibleCharges.length} • CHF ${D.formatSwissDecimal(totalChf, 2)}`
-      : String(visibleCharges.length);
-    if (last && (last.rangeEnd !== null || last.socEnd !== null)) {
-      const rPart = last.rangeEnd !== null ? `${Math.round(last.rangeEnd)} km` : "–";
-      const sPart = last.socEnd !== null ? `${Math.round(last.socEnd)}% SoC` : "";
-      $("kpiChargesSub").textContent = `Aktuell: ${rPart}${sPart ? " • " + sPart : ""}`;
-    } else {
-      $("kpiChargesSub").textContent = "Automatisch erkannt";
-    }
-  }
-
+  /* ---------- Render Tab 1: Classification ---------- */
   function renderClassificationPanel() {
     const panel = $("classificationPanel");
     panel.classList.toggle("hidden", !state.classEnabled);
@@ -999,7 +963,13 @@
 
   function renderTimeline(filteredTrips) {
     const container = $("timelineContainer");
-    $("visibleCountLabel").textContent = `${filteredTrips.length} von ${state.trips.length} Fahrten`;
+    const visStats = calcWeightedStats(filteredTrips);
+    const countPart = filteredTrips.length === state.trips.length
+      ? `${filteredTrips.length} Fahrten`
+      : `${filteredTrips.length} von ${state.trips.length} Fahrten`;
+    $("visibleCountLabel").textContent = filteredTrips.length > 0
+      ? `${countPart} · ${D.formatSwissDecimal(visStats.totalKm, 1)} km`
+      : countPart;
 
     document.querySelectorAll("#hierarchyPills .filter-pill").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === state.hierarchyView);
@@ -2099,12 +2069,12 @@
 
     $("statsSummaryKpis").innerHTML = `
       <div class="stat-box tabular">
-        <div class="stat-box-label">Distanz im Zeitraum</div>
+        <div class="stat-box-label">Distanz</div>
         <div class="stat-box-val">${D.formatSwissDecimal(stats.totalKm, 1)} km</div>
         <div class="stat-box-sub">${stats.count} Fahrten • Ø ${stats.count ? D.formatSwissDecimal(stats.totalKm / stats.count, 1) : "–"} km</div>
       </div>
       <div class="stat-box tabular">
-        <div class="stat-box-label">Gewichteter Ø Verbrauch</div>
+        <div class="stat-box-label">Ø Verbrauch</div>
         <div class="stat-box-val accent">${stats.avgCons !== null ? `${D.formatSwissDecimal(stats.avgCons, 1)} kWh/100km` : "–"}</div>
         <div class="stat-box-sub">Energie: ${D.formatSwissDecimal(stats.totalEnergy, 1)} kWh</div>
       </div>
@@ -2114,7 +2084,7 @@
         <div class="stat-box-sub">${stats.totalMin > 0 ? `Ø ${Math.round((stats.totalKm / stats.totalMin) * 60)} km/h` : "–"}</div>
       </div>
       <div class="stat-box tabular">
-        <div class="stat-box-label">Vorklimatisierung genutzt</div>
+        <div class="stat-box-label">Vorklimatisierung</div>
         <div class="stat-box-val">${precondCount}×</div>
         <div class="stat-box-sub">${stats.count > 0 ? `${Math.round((precondCount / stats.count) * 100)}%` : "–"}${precondTimerCount > 0 ? ` (davon ${precondTimerCount}× Geplante Abfahrt)` : ""}</div>
       </div>
@@ -2125,7 +2095,7 @@
           <div class="stat-box-sub">${pricedCharges.length} Ladungen${manualCount > 0 ? ` (${manualCount} manuell)` : ""} • ${D.formatSwissDecimal(totalChargeKwh, 1)} kWh</div>
         </div>
         <div class="stat-box tabular">
-          <div class="stat-box-label">Strompreis &amp; Kosten / 100 km</div>
+          <div class="stat-box-label">Kosten / 100 km</div>
           <div class="stat-box-val" style="color:#34d399;">${chfPer100 !== null ? `CHF ${D.formatSwissDecimal(chfPer100, 2)} / 100 km` : "–"}</div>
           <div class="stat-box-sub">${avgRp !== null ? `Ø ${D.formatSwissDecimal(avgRp, 1)} Rp./kWh` : "–"}${avgLoss !== null ? ` • Ø Verlust ${D.formatSwissDecimal(avgLoss, 1)}%` : ""}</div>
         </div>
@@ -3310,7 +3280,6 @@
       renderStatusTab();
     }
     const filtered = getFilteredTrips();
-    renderLogbookKpis(filtered);
     renderClassificationPanel();
     renderTimeline(filtered);
     if (state.activeTab === "stats") {
