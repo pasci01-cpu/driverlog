@@ -9,13 +9,14 @@
 # Einrichtung:
 #   1. Ersetze überall "mein_glc_eq" durch deinen Fahrzeug-Präfix aus mbapi2020.
 #   2. Erstelle /config/push_status.sh (analog zu push_fahrtenbuch.sh mit
-#      FILE_PATH="status.json" und LOCAL_FILE="/config/www/status.json").
-#   3. Home Assistant neu starten (oder YAML-Konfiguration neu laden).
+#      FILE_PATH="status.json" und STATUS_SRC="/config/www/status.json").
+#   3. Home Assistant neu starten.
 # ==============================================================================
 
 shell_command:
-  write_and_push_status_json: >-
-    python3 -c 'import sys, json; open("/config/www/status.json","w",encoding="utf-8").write(json.dumps(json.loads(sys.argv[1]), ensure_ascii=False, indent=2) + "\n")' '{{ payload }}' && /bin/bash /config/push_status.sh
+  write_status_json: >-
+    python3 -c 'import sys, json; raw=sys.argv[1]; raw=raw[5:] if raw.startswith("JSON:") else raw; open("/config/www/status.json","w",encoding="utf-8").write(json.dumps(json.loads(raw), ensure_ascii=False, indent=2) + "\n"); print("OK status.json")' '{{ payload }}'
+  push_status_github: "/bin/bash /config/push_status.sh"
 
 automation:
   - id: fahrtenbuch_ev_live_status_push
@@ -50,8 +51,9 @@ automation:
         value_template: "{{ states('sensor.mein_glc_eq_odometer') | float(0) > 0 }}"
     action:
       - delay:
-          seconds: 5
-      - service: shell_command.write_and_push_status_json
+          seconds: 3
+      - service: shell_command.write_status_json
+        response_variable: write_res
         continue_on_error: true
         data:
           payload: >-
@@ -73,7 +75,7 @@ automation:
             {% set precond = (states('binary_sensor.mein_glc_eq_preclimate_status') == 'on') or (states('switch.mein_glc_eq_precond') == 'on') or (states('switch.mein_glc_eq_vorklimatisierung') == 'on') %}
             {% set max_soc_raw = states('number.mein_glc_eq_max_soc') %}
             {% set max_soc_val = max_soc_raw | float(0) if max_soc_raw not in ['unknown', 'unavailable', 'none'] else (state_attr('sensor.mein_glc_eq_state_of_charge', 'maxSoc') | float(0)) %}
-            {{ {
+            {{ 'JSON:' ~ ({
               'updated_at': now().isoformat(),
               'odometer_km': states('sensor.mein_glc_eq_odometer') | float(0) | round(1),
               'soc': states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) | int,
@@ -94,4 +96,7 @@ automation:
               'lat': state_attr(tracker, 'latitude'),
               'lon': state_attr(tracker, 'longitude'),
               'location_label': ''
-            } | to_json }}
+            } | to_json | replace("'", "")) }}
+      - service: shell_command.push_status_github
+        response_variable: push_res
+        continue_on_error: true
