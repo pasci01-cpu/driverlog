@@ -1,0 +1,97 @@
+# ==============================================================================
+# Mercedes-Benz GLC 400 4MATIC EQ – Live-Status Push (status.json) Vorlage
+# Datei: /config/packages/fahrtenbuch_status.yaml
+#
+# Komplett getrennt von fahrtenbuch_ev.yaml (null Risiko fürs Fahrtenbuch!).
+# Pusht bei relevanten Zustandsänderungen (gedrosselt auf max. 1x alle 5 Min.)
+# eine kompakte status.json (~0.6 KB) ins private GitHub-Daten-Repository.
+#
+# Einrichtung:
+#   1. Ersetze überall "mein_glc_eq" durch deinen Fahrzeug-Präfix aus mbapi2020.
+#   2. Erstelle /config/push_status.sh (analog zu push_fahrtenbuch.sh mit
+#      FILE_PATH="status.json" und LOCAL_FILE="/config/www/status.json").
+#   3. Home Assistant neu starten (oder YAML-Konfiguration neu laden).
+# ==============================================================================
+
+shell_command:
+  write_and_push_status_json: >-
+    python3 -c 'import sys, json; open("/config/www/status.json","w",encoding="utf-8").write(json.dumps(json.loads(sys.argv[1]), ensure_ascii=False, indent=2) + "\n")' '{{ payload }}' && /bin/bash /config/push_status.sh
+
+automation:
+  - id: fahrtenbuch_ev_live_status_push
+    alias: "Fahrtenbuch EV: Live-Status (status.json) pushen"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id:
+          - sensor.mein_glc_eq_state_of_charge
+          - sensor.mein_glc_eq_range_electric
+          - sensor.mein_glc_eq_odometer
+          - sensor.mein_glc_eq_ignition_state
+          - sensor.mein_glc_eq_charging_power
+          - binary_sensor.mein_glc_eq_charging_active
+          - binary_sensor.mein_glc_eq_preclimate_status
+          - lock.mein_glc_eq_lock
+          - number.mein_glc_eq_max_soc
+          - device_tracker.mein_glc_eq_device_tracker
+        not_to:
+          - "unknown"
+          - "unavailable"
+      - platform: homeassistant
+        event: start
+    condition:
+      # Mindestens 5 Minuten Abstand zwischen zwei Pushes (schont GitHub-Historie)
+      - condition: template
+        value_template: >-
+          {{ this.attributes.last_triggered is none
+             or (now() - this.attributes.last_triggered).total_seconds() > 300 }}
+      # Nur pushen, wenn der Kilometerstand gültig geladen ist
+      - condition: template
+        value_template: "{{ states('sensor.mein_glc_eq_odometer') | float(0) > 0 }}"
+    action:
+      - delay:
+          seconds: 5
+      - service: shell_command.write_and_push_status_json
+        continue_on_error: true
+        data:
+          payload: >-
+            {% set tracker = 'device_tracker.mein_glc_eq_device_tracker' %}
+            {% set w_list = states.weather | map(attribute='entity_id') | list %}
+            {% set w = 'weather.home' if states('weather.home') not in ['unknown', 'unavailable', 'none'] else ('weather.forecast_home' if states('weather.forecast_home') not in ['unknown', 'unavailable', 'none'] else (w_list[0] if w_list | length > 0 else '')) %}
+            {% set lock_state = states('lock.mein_glc_eq_lock') %}
+            {% set lock_alt = states('sensor.mein_glc_eq_lock') %}
+            {% set is_locked = (lock_state == 'locked') if lock_state in ['locked', 'unlocked'] else ((lock_alt in ['2', 'locked', 'Locked']) if lock_alt not in ['unknown', 'unavailable', 'none'] else none) %}
+            {% set win_state = states('binary_sensor.mein_glc_eq_windows_closed') %}
+            {% set win_cover = states('cover.mein_glc_eq_windows') %}
+            {% set is_win_closed = (win_state == 'on') if win_state in ['on', 'off'] else ((win_cover == 'closed') if win_cover in ['closed', 'open'] else none) %}
+            {% set chg_act = states('binary_sensor.mein_glc_eq_charging_active') %}
+            {% set chg_pwr = states('sensor.mein_glc_eq_charging_power') | float(0) %}
+            {% set is_charging = (chg_act == 'on') or (chg_pwr > 0.3) %}
+            {% set chg_status = states('sensor.mein_glc_eq_charging_status') %}
+            {% set cable_conn = is_charging or (chg_status not in ['unknown', 'unavailable', 'none', '3', 'unplugged', 'not_plugged', 'discharging']) %}
+            {% set eoc = states('sensor.mein_glc_eq_end_of_charge_time') %}
+            {% set precond = (states('binary_sensor.mein_glc_eq_preclimate_status') == 'on') or (states('switch.mein_glc_eq_precond') == 'on') or (states('switch.mein_glc_eq_vorklimatisierung') == 'on') %}
+            {% set max_soc_raw = states('number.mein_glc_eq_max_soc') %}
+            {% set max_soc_val = max_soc_raw | float(0) if max_soc_raw not in ['unknown', 'unavailable', 'none'] else (state_attr('sensor.mein_glc_eq_state_of_charge', 'maxSoc') | float(0)) %}
+            {{ {
+              'updated_at': now().isoformat(),
+              'odometer_km': states('sensor.mein_glc_eq_odometer') | float(0) | round(1),
+              'soc': states('sensor.mein_glc_eq_state_of_charge') | float(0) | round(0) | int,
+              'max_soc': (max_soc_val | round(0) | int) if max_soc_val > 0 else none,
+              'range_electric_km': states('sensor.mein_glc_eq_range_electric') | float(0) | round(0) | int,
+              'charging_active': is_charging,
+              'charging_power_kw': chg_pwr | round(1),
+              'charging_status': chg_status if chg_status not in ['unknown', 'unavailable', 'none'] else '',
+              'end_of_charge_time': eoc if eoc not in ['unknown', 'unavailable', 'none', '0'] else '',
+              'cable_connected': cable_conn,
+              'ignition_state': states('sensor.mein_glc_eq_ignition_state') | int(0),
+              'locked': is_locked,
+              'windows_closed': is_win_closed,
+              'precond_active': precond,
+              'battery_temp_c': (states('sensor.mein_glc_eq_battery_temperature') | float(0) | round(1)) if states('sensor.mein_glc_eq_battery_temperature') not in ['unknown', 'unavailable', 'none'] else none,
+              'ambient_temp_c': (state_attr(w, 'temperature') | float(0) | round(1)) if w != '' and state_attr(w, 'temperature') is not none else none,
+              'weather': states(w) if w != '' else '',
+              'lat': state_attr(tracker, 'latitude'),
+              'lon': state_attr(tracker, 'longitude'),
+              'location_label': ''
+            } | to_json }}

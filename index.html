@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="./styles.css?v=x540-14" />
+  <link rel="stylesheet" href="./styles.css?v=x540-15" />
 </head>
 <body>
   <header class="app-header">
@@ -32,7 +32,11 @@
       </div>
 
       <nav class="nav-tabs" aria-label="Hauptnavigation">
-        <button class="nav-tab active" type="button" data-tab="logbook">
+        <button class="nav-tab active" type="button" data-tab="status">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Status</span>
+        </button>
+        <button class="nav-tab" type="button" data-tab="logbook">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span>Fahrtenbuch</span>
         </button>
@@ -62,8 +66,97 @@
       <button id="statusDismissBtn" class="btn btn-sm" type="button">OK</button>
     </div>
 
+    <!-- TAB 0: STATUS -->
+    <section id="tabStatus" style="display:grid; gap:14px;">
+      <div id="demoBannerStatus" class="demo-pill-banner hidden">
+        <span><strong>Demo-Modus aktiv</strong> — fiktiver Schweizer Live-Fahrzeugstatus (komplett getrennt von deinen echten Daten).</span>
+        <button id="switchRealFromDemo0" class="btn btn-sm" type="button">Zu Echte Daten</button>
+        <a class="btn btn-soft btn-sm demo-guide-link hidden" href="https://github.com/pasci01-cpu/driverlog#readme" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Eigene App einrichten ↗</a>
+      </div>
+
+      <div class="status-hero-card">
+        <div class="status-hero-left">
+          <div class="status-hero-head">
+            <span id="statusSourcePill" class="status-live-pill">
+              <span class="status-live-dot"></span>
+              <span id="statusSourceText">Live-Status</span>
+            </span>
+            <button id="statusRefreshSyncBtn" class="status-sync-mini" type="button" title="Daten jetzt von GitHub aktualisieren">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              <span>Sync</span>
+            </button>
+          </div>
+
+          <div class="status-range-block">
+            <div class="status-range-value tabular">
+              <span id="statusRangeNum">–</span><span class="status-range-unit">km</span>
+            </div>
+            <div class="status-range-label">Elektrische Reichweite</div>
+          </div>
+
+          <div class="status-soc-block">
+            <div class="status-soc-meta tabular">
+              <span id="statusSocText">– %</span>
+              <span id="statusTargetText" class="status-soc-target"></span>
+            </div>
+            <div class="status-soc-track">
+              <div id="statusSocFill" class="status-soc-fill" style="width:0%"></div>
+              <div id="statusSocTargetMarker" class="status-soc-marker hidden" style="left:80%" title="Ladeziel"></div>
+            </div>
+            <div id="statusUpdatedLine" class="status-updated-line tabular">–</div>
+          </div>
+
+          <div id="statusHeroPills" class="status-pills-row"></div>
+        </div>
+
+        <div class="status-hero-right">
+          <div class="status-car-stage">
+            <img src="./icons/glc-side.png?v=x540-15" alt="Mercedes-Benz GLC 400 4MATIC EQ" class="status-car-img" />
+            <div class="status-car-shadow" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-kpi-grid">
+        <div class="kpi-card status-kpi-card">
+          <div class="kpi-label">Kilometerstand</div>
+          <div id="statusKpiOdo" class="kpi-value tabular">–</div>
+          <div id="statusKpiOdoSub" class="kpi-sub tabular">–</div>
+        </div>
+        <div class="kpi-card status-kpi-card">
+          <div class="kpi-label">Ø Verbrauch</div>
+          <div id="statusKpiCons" class="kpi-value accent tabular">–</div>
+          <div id="statusKpiConsSub" class="kpi-sub tabular">–</div>
+        </div>
+        <div class="kpi-card status-kpi-card">
+          <div class="kpi-label">Ladungen</div>
+          <div id="statusKpiCharges" class="kpi-value emerald tabular">–</div>
+          <div id="statusKpiChargesSub" class="kpi-sub tabular">–</div>
+        </div>
+      </div>
+
+      <div class="status-bottom-grid">
+        <div class="panel-card status-detail-card">
+          <div class="section-head-row" style="margin-bottom:2px;">
+            <h3 class="section-title" style="margin:0;">Fahrzeug &amp; Umgebung</h3>
+            <span id="statusStateBadge" class="status-mini-badge">–</span>
+          </div>
+          <div id="statusVehicleGrid" class="status-kv-grid"></div>
+        </div>
+
+        <div class="panel-card status-detail-card">
+          <div class="section-head-row" style="margin-bottom:2px;">
+            <h3 class="section-title" style="margin:0;">Leasing &amp; letzte Fahrt</h3>
+            <button id="statusGotoLeasingBtn" class="mini-export-btn" type="button">Leasing →</button>
+          </div>
+          <div id="statusLeasingMini" class="status-leasing-mini"></div>
+          <div id="statusLastTripMini" class="status-last-trip-mini"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB 1: FAHRTENBUCH -->
-    <section id="tabLogbook" style="display:grid; gap:14px;">
+    <section id="tabLogbook" class="hidden" style="display:grid; gap:14px;">
       <!-- Demo Mode Indicator (Tab 1) -->
       <div id="demoBannerLogbook" class="demo-pill-banner hidden">
         <span><strong>Demo-Modus aktiv</strong> — rein fiktive Schweizer Beispieldaten (komplett getrennt von deinen echten Fahrten).</span>
@@ -476,9 +569,13 @@
 
   <!-- NATIVE IPHONE BOTTOM TAB BAR -->
   <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="Mobile Navigation">
-    <button class="mobile-nav-tab active" type="button" data-tab="logbook">
+    <button class="mobile-nav-tab active" type="button" data-tab="status">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>Status</span>
+    </button>
+    <button class="mobile-nav-tab" type="button" data-tab="logbook">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span>Fahrtenbuch</span>
+      <span>Fahrten</span>
     </button>
     <button class="mobile-nav-tab" type="button" data-tab="stats">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -502,7 +599,7 @@
   <div id="catMenuPopover" class="cat-menu-popover hidden" role="menu"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./data.js?v=x540-14"></script>
-  <script src="./app.js?v=x540-14"></script>
+  <script src="./data.js?v=x540-15"></script>
+  <script src="./app.js?v=x540-15"></script>
 </body>
 </html>

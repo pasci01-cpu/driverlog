@@ -28,7 +28,8 @@
     zaptecCache: "driverslog_zaptec_cache_v1",
     zaptecMeta: "driverslog_zaptec_meta_v1",
     manualCharges: "driverslog_manual_charges_v1",
-    demoManualCharges: "driverslog_demo_manual_charges_v1"
+    demoManualCharges: "driverslog_demo_manual_charges_v1",
+    cachedStatus: "driverslog_cached_status_v1"
   };
 
   const DEFAULT_ZAPTEC_CFG = {
@@ -1032,6 +1033,68 @@
     }
   }
 
+  // Optional private status.json live vehicle status sync from private repo (silently ignored if 404)
+  function loadCachedStatusJson() {
+    const obj = readJson(STORAGE_KEYS.cachedStatus, null);
+    return obj && typeof obj === "object" ? obj : null;
+  }
+
+  function saveCachedStatusJson(obj) {
+    if (obj && typeof obj === "object") {
+      writeJson(STORAGE_KEYS.cachedStatus, obj);
+    }
+  }
+
+  async function fetchPrivateStatusJson(cfg, token) {
+    const repo = String(cfg.repo || "").trim();
+    const branch = encodeURIComponent(String(cfg.branch || "main").trim());
+    const tok = String(token || "").trim();
+    if (!repo || !tok) return null;
+    try {
+      const url = `https://api.github.com/repos/${repo}/contents/status.json?ref=${branch}`;
+      const res = await fetch(url, {
+        headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${tok}` },
+        cache: "no-store"
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data.content) return null;
+      const parsed = JSON.parse(decodeBase64Utf8(data.content));
+      if (!parsed || typeof parsed !== "object") return null;
+      saveCachedStatusJson(parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function generateDemoStatusJson(demoTrips) {
+    const latest = Array.isArray(demoTrips) && demoTrips.length > 0 ? demoTrips[demoTrips.length - 1] : null;
+    const odo = latest && latest.endKm ? Math.round(latest.endKm) : 7482;
+    return {
+      updated_at: "2026-12-25T16:10:00+01:00",
+      odometer_km: odo,
+      soc: 78,
+      max_soc: 80,
+      range_electric_km: 384,
+      charging_active: false,
+      charging_power_kw: 0,
+      charging_status: "not_charging",
+      end_of_charge_time: "",
+      cable_connected: false,
+      ignition_state: 0,
+      locked: true,
+      windows_closed: true,
+      precond_active: false,
+      battery_temp_c: 14.0,
+      ambient_temp_c: -1.5,
+      weather: "partlycloudy",
+      lat: 47.3779,
+      lon: 8.5402,
+      location_label: ""
+    };
+  }
+
   // Optional private driverslog-config.json sync from private repo (returns structured status for clear UI feedback)
   async function fetchPrivateDriversLogConfig(cfg, token) {
     const repo = String(cfg.repo || "").trim();
@@ -1544,6 +1607,10 @@
     detectChargingEvents,
     fetchGitHubCsv,
     fetchPrivateAliasesJson,
+    fetchPrivateStatusJson,
+    loadCachedStatusJson,
+    saveCachedStatusJson,
+    generateDemoStatusJson,
     fetchPrivateDriversLogConfig,
     decryptZaptecEncJson,
     fetchZaptecSessions,

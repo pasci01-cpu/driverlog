@@ -13,7 +13,7 @@
   ];
 
   const state = {
-    activeTab: "logbook",
+    activeTab: "status",
     demoLock: false, // true when opened with ?demo=1
     dataSource: "demo", // "real" | "demo"
     syncStatus: "", // "" | "ok" | "busy" | "err"
@@ -27,6 +27,8 @@
     dateTo: "",
     statsPeriod: "all",
     rawRealCsv: "",
+    realLiveStatus: null,
+    liveStatus: null,
     demoDefaultMeta: {},
     trips: [],
     chargingEvents: [],
@@ -285,6 +287,7 @@
     }
 
     state.trips = D.parseFahrtenbuchCsv(csv);
+    state.liveStatus = isDemo() ? D.generateDemoStatusJson(state.trips) : state.realLiveStatus;
     const rawCharges = D.detectChargingEvents(state.trips);
     state.zaptecSessions = isDemo()
       ? D.generateDemoZaptecSessions(state.trips, rawCharges)
@@ -346,6 +349,12 @@
       }
 
       state.rawRealCsv = csvText;
+
+      // Optional private status.json live vehicle status sync from private repo
+      const remoteStatus = await D.fetchPrivateStatusJson(cfg, token);
+      if (remoteStatus && typeof remoteStatus === "object") {
+        state.realLiveStatus = remoteStatus;
+      }
 
       // Optional private driverslog-config.json -> auto-sync Zaptec without requiring a second password!
       const privRes = await D.fetchPrivateDriversLogConfig(cfg, token);
@@ -413,14 +422,17 @@
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === state.activeTab);
     });
+    $("tabStatus").classList.toggle("hidden", state.activeTab !== "status");
     $("tabLogbook").classList.toggle("hidden", state.activeTab !== "logbook");
     $("tabStats").classList.toggle("hidden", state.activeTab !== "stats");
     $("tabLeasing").classList.toggle("hidden", state.activeTab !== "leasing");
 
     // Demo banners (hide "Zu Echte Daten" & customize copy when locked in pure Demo build)
+    $("demoBannerStatus").classList.toggle("hidden", !isDemo());
     $("demoBannerLogbook").classList.toggle("hidden", !isDemo());
     $("demoBannerStats").classList.toggle("hidden", !isDemo());
     $("demoBannerLeasing").classList.toggle("hidden", !isDemo());
+    $("switchRealFromDemo0").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo1").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo2").classList.toggle("hidden", state.demoLock);
     $("switchRealFromDemo3").classList.toggle("hidden", state.demoLock);
@@ -430,6 +442,8 @@
     const setupDemoGuideRow = $("setupDemoGuideRow");
     if (setupDemoGuideRow) setupDemoGuideRow.classList.toggle("hidden", !state.demoLock);
     if (state.demoLock) {
+      const b0 = $("demoBannerStatus").querySelector("span");
+      if (b0) b0.innerHTML = "<strong>Fahrtenbuch Demo (Status)</strong> — interaktive Vorschau mit fiktivem Schweizer Fahrzeugstatus.";
       const b1 = $("demoBannerLogbook").querySelector("span");
       if (b1) b1.innerHTML = "<strong>Fahrtenbuch Demo</strong> — interaktive Vorschau mit fiktiven Schweizer Beispieldaten.";
       const b2 = $("demoBannerStats").querySelector("span");
@@ -3006,8 +3020,303 @@
     renderAll();
   }
 
+  /* ---------- Render Tab 0: Status (Live HA status.json + Graceful Fallback) ---------- */
+  function parseStatusTimestamp(raw) {
+    if (!raw) return null;
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) return d;
+    return D.parseDateTime(raw);
+  }
+
+  function renderStatusTab() {
+    const st = state.liveStatus;
+    const latestTrip = state.trips.length > 0 ? state.trips[state.trips.length - 1] : null;
+    const hasLive = Boolean(st && typeof st === "object" && (st.soc !== undefined || st.odometer_km !== undefined || st.range_electric_km !== undefined));
+
+    const syncBtn = $("statusRefreshSyncBtn");
+    if (syncBtn) {
+      syncBtn.classList.toggle("hidden", isDemo());
+    }
+
+    // Determine effective values (prefer live status.json; fall back seamlessly to latest trip)
+    const liveDt = hasLive ? parseStatusTimestamp(st.updated_at) : null;
+    const refDt = liveDt || (latestTrip ? (latestTrip.endDt || latestTrip.startDt) : null);
+
+    const numOrNull = (v) => {
+      if (v === null || v === undefined || v === "" || v === "unknown" || v === "unavailable") return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const boolOrNull = (v) => {
+      if (v === true || v === "true" || v === "on" || v === 1 || v === "1") return true;
+      if (v === false || v === "false" || v === "off" || v === 0 || v === "0") return false;
+      return null;
+    };
+
+    const liveRange = hasLive ? numOrNull(st.range_electric_km) : null;
+    const rangeKm = liveRange !== null ? liveRange : (latestTrip && latestTrip.rangeEnd !== null ? latestTrip.rangeEnd : null);
+
+    const liveSoc = hasLive ? numOrNull(st.soc) : null;
+    const socPct = liveSoc !== null ? Math.max(0, Math.min(100, Math.round(liveSoc))) : (latestTrip && latestTrip.socEnd !== null ? Math.round(latestTrip.socEnd) : null);
+
+    const maxSoc = hasLive ? numOrNull(st.max_soc) : null;
+
+    const liveOdo = hasLive ? numOrNull(st.odometer_km) : null;
+    const tripOdo = latestTrip && latestTrip.endKm !== null ? latestTrip.endKm : null;
+    const odoKm = liveOdo !== null && (tripOdo === null || liveOdo >= tripOdo) ? liveOdo : (tripOdo !== null ? tripOdo : liveOdo);
+
+    const chargingActive = hasLive ? boolOrNull(st.charging_active) : null;
+    const chargingPowerKw = hasLive ? numOrNull(st.charging_power_kw) : null;
+    const cableConnected = hasLive ? boolOrNull(st.cable_connected) : null;
+    const endOfChargeTime = hasLive && st.end_of_charge_time ? String(st.end_of_charge_time).trim() : "";
+    const locked = hasLive ? boolOrNull(st.locked) : null;
+    const windowsClosed = hasLive ? boolOrNull(st.windows_closed) : null;
+    const precondActive = hasLive ? boolOrNull(st.precond_active) : null;
+    const ignitionState = hasLive ? numOrNull(st.ignition_state) : null;
+    const battTemp = hasLive ? numOrNull(st.battery_temp_c) : (latestTrip && latestTrip.battTempEnd !== null ? latestTrip.battTempEnd : null);
+    const ambientTemp = hasLive ? numOrNull(st.ambient_temp_c) : (latestTrip && latestTrip.ambientTempEnd !== null ? latestTrip.ambientTempEnd : null);
+    const weatherCode = hasLive && st.weather ? String(st.weather).trim() : (latestTrip ? latestTrip.weatherCond : "");
+
+    // Resolve current location via aliases + Nominatim
+    let locLabel = "–";
+    let locCoord = null;
+    if (hasLive && numOrNull(st.lat) !== null && numOrNull(st.lon) !== null) {
+      locCoord = { lat: Number(st.lat), lon: Number(st.lon) };
+      const res = D.resolvePlaceSync(st.location_label || "", locCoord, state.aliases, state.geoCache, isDemo());
+      if (res.pendingGeocode) D.enqueueReverseGeocode(locCoord, handleGeocodeResolved);
+      locLabel = res.label;
+    } else if (hasLive && st.location_label) {
+      const res = D.resolvePlaceSync(st.location_label, null, state.aliases, state.geoCache, isDemo());
+      locLabel = res.label;
+    } else if (latestTrip) {
+      const places = resolveTripPlaces(latestTrip);
+      locLabel = places.endLabel;
+    }
+
+    // Hero live badge
+    const srcPill = $("statusSourcePill");
+    const srcText = $("statusSourceText");
+    if (srcPill && srcText) {
+      if (chargingActive) {
+        srcPill.className = "status-live-pill charging";
+        const kwTxt = chargingPowerKw && chargingPowerKw > 0.2 ? ` · ${D.formatSwissDecimal(chargingPowerKw, 1)} kW` : "";
+        srcText.textContent = isDemo() ? `Demo · Lädt${kwTxt}` : `Lädt aktiv${kwTxt}`;
+      } else if (hasLive) {
+        const ageHours = liveDt ? (Date.now() - liveDt.getTime()) / 3600000 : 0;
+        if (!isDemo() && liveDt && ageHours > 12) {
+          srcPill.className = "status-live-pill stale";
+          srcText.textContent = "HA Status (älter)";
+        } else {
+          srcPill.className = "status-live-pill";
+          srcText.textContent = isDemo() ? "Demo · Live-Status (HA)" : "Live-Status (HA)";
+        }
+      } else {
+        srcPill.className = "status-live-pill fallback";
+        srcText.textContent = "Stand letzte Fahrt";
+      }
+    }
+
+    // Hero range + SoC bar
+    $("statusRangeNum").textContent = rangeKm !== null ? D.formatSwissInt(rangeKm) : "–";
+    $("statusSocText").textContent = socPct !== null ? `${socPct} %` : "– %";
+    $("statusTargetText").textContent = maxSoc !== null ? `· Ladeziel ${Math.round(maxSoc)} %` : "";
+
+    const fillEl = $("statusSocFill");
+    if (fillEl) {
+      fillEl.style.width = `${socPct !== null ? socPct : 0}%`;
+      fillEl.className = "status-soc-fill" + (chargingActive ? " charging" : (socPct !== null && socPct <= 20 ? " low" : ""));
+    }
+    const markerEl = $("statusSocTargetMarker");
+    if (markerEl) {
+      if (maxSoc !== null && maxSoc >= 20 && maxSoc <= 100) {
+        markerEl.style.left = `${Math.round(maxSoc)}%`;
+        markerEl.title = `Ladeziel ${Math.round(maxSoc)} %`;
+        markerEl.classList.remove("hidden");
+      } else {
+        markerEl.classList.add("hidden");
+      }
+    }
+
+    const updatedPrefix = hasLive ? (isDemo() ? "Demo HA" : "Stand HA") : "Letzte Fahrt";
+    $("statusUpdatedLine").textContent = refDt
+      ? `${updatedPrefix} · ${D.formatDateCH(refDt)} · ${D.formatTime(refDt)}`
+      : "Noch keine Fahrzeugdaten geladen";
+
+    // Hero quick status chips
+    const chips = [];
+    if (locLabel && locLabel !== "–") {
+      chips.push(`<span class="status-chip">📍 ${esc(locLabel)}</span>`);
+    }
+    if (chargingActive) {
+      const kwTxt = chargingPowerKw && chargingPowerKw > 0.2 ? `${D.formatSwissDecimal(chargingPowerKw, 1)} kW` : "Aktiv";
+      const etaTxt = endOfChargeTime ? ` · bis ${esc(endOfChargeTime)}` : "";
+      chips.push(`<span class="status-chip emerald">⚡ Lädt · ${kwTxt}${etaTxt}</span>`);
+    } else if (cableConnected === true) {
+      chips.push(`<span class="status-chip accent">🔌 Angesteckt</span>`);
+    }
+    if (locked === true) {
+      chips.push(`<span class="status-chip">🔒 Verriegelt</span>`);
+    } else if (locked === false) {
+      chips.push(`<span class="status-chip amber">🔓 Entriegelt</span>`);
+    }
+    if (precondActive === true) {
+      chips.push(`<span class="status-chip accent">❄️ Vorklimatisierung an</span>`);
+    }
+    if (ignitionState === 4) {
+      chips.push(`<span class="status-chip accent">🚗 Fahrt aktiv</span>`);
+    }
+    $("statusHeroPills").innerHTML = chips.join("");
+
+    // 3-Column KPI Strip (Kilometerstand, Ø Verbrauch, Ladungen)
+    const statsAll = calcWeightedStats(state.trips);
+    $("statusKpiOdo").textContent = odoKm !== null ? `${D.formatSwissInt(odoKm)} km` : "–";
+    $("statusKpiOdoSub").textContent = refDt
+      ? `${hasLive ? "HA" : "Fahrt"} ${D.formatDateCH(refDt)} · ${D.formatTime(refDt)}`
+      : "–";
+
+    $("statusKpiCons").textContent = statsAll.avgCons !== null ? `${D.formatSwissDecimal(statsAll.avgCons, 1)} kWh/100 km` : "–";
+    $("statusKpiConsSub").textContent = state.trips.length > 0
+      ? `Gesamt · ${D.formatSwissInt(statsAll.count)} Fahrten · ${D.formatSwissInt(statsAll.totalKm)} km`
+      : "Keine Fahrten geladen";
+
+    const chargeCount = state.chargingEvents.length;
+    const totalChargeKwh = state.chargingEvents.reduce((acc, ev) => acc + (ev.energyKwh || ev.estKwh || 0), 0);
+    const totalChargeChf = state.chargingEvents.reduce((acc, ev) => acc + (ev.costChf || 0), 0);
+    $("statusKpiCharges").textContent = D.formatSwissInt(chargeCount);
+    $("statusKpiChargesSub").textContent = chargeCount > 0
+      ? `+${D.formatSwissDecimal(totalChargeKwh, 1)} kWh${totalChargeChf > 0 ? ` · CHF ${D.formatSwissDecimal(totalChargeChf, 2)}` : ""}`
+      : "Seit Aufzeichnung";
+
+    // Bottom Left Card: Fahrzeug & Umgebung
+    const badgeEl = $("statusStateBadge");
+    if (badgeEl) {
+      if (chargingActive) {
+        badgeEl.className = "status-mini-badge ok";
+        badgeEl.textContent = "Ladevorgang aktiv";
+      } else if (ignitionState === 4) {
+        badgeEl.className = "status-mini-badge accent";
+        badgeEl.textContent = "Unterwegs";
+      } else if (locked === false) {
+        badgeEl.className = "status-mini-badge warn";
+        badgeEl.textContent = "Entriegelt";
+      } else {
+        badgeEl.className = "status-mini-badge";
+        badgeEl.textContent = "Parkiert";
+      }
+    }
+
+    const weatherInfo = D.describeWeather(weatherCode);
+    const lockText = locked === true ? "Verriegelt" : (locked === false ? "Entriegelt" : "–");
+    const winText = windowsClosed === true ? "Alle Fenster zu" : (windowsClosed === false ? "Fenster offen!" : (hasLive ? "Status n/v" : "via status.json"));
+    const chargeText = chargingActive
+      ? `Lädt${chargingPowerKw && chargingPowerKw > 0.2 ? ` (${D.formatSwissDecimal(chargingPowerKw, 1)} kW)` : ""}`
+      : (cableConnected === true ? "Kabel angesteckt" : (hasLive ? "Nicht angesteckt" : "–"));
+    const chargeSub = endOfChargeTime
+      ? `Fertig ~${endOfChargeTime}`
+      : (maxSoc !== null ? `Ladeziel ${Math.round(maxSoc)} %` : "via status.json");
+    const precondText = precondActive === true ? "Aktiv" : (precondActive === false ? "Aus" : "–");
+    const tempText = ambientTemp !== null ? `${D.formatSwissDecimal(ambientTemp, 1)} °C` : "–";
+    const tempSub = [
+      weatherInfo && weatherInfo.label && weatherInfo.label !== "Unbekannt" ? `${weatherInfo.icon} ${weatherInfo.label}` : "",
+      battTemp !== null && battTemp > 0 ? `Akku ${D.formatSwissDecimal(battTemp, 1)} °C` : ""
+    ].filter(Boolean).join(" · ") || "Umgebung";
+
+    $("statusVehicleGrid").innerHTML = `
+      <div class="status-kv-box">
+        <div class="status-kv-label">Standort</div>
+        <div class="status-kv-val" title="${esc(locLabel)}">${esc(locLabel)}</div>
+        <div class="status-kv-sub">${ignitionState === 4 ? "Zündung ein" : "Parkposition"}</div>
+      </div>
+      <div class="status-kv-box">
+        <div class="status-kv-label">Laden &amp; Kabel</div>
+        <div class="status-kv-val" style="${chargingActive ? "color:#34d399" : ""}">${esc(chargeText)}</div>
+        <div class="status-kv-sub">${esc(chargeSub)}</div>
+      </div>
+      <div class="status-kv-box">
+        <div class="status-kv-label">Türen &amp; Fenster</div>
+        <div class="status-kv-val" style="${locked === false || windowsClosed === false ? "color:#fbbf24" : ""}">${esc(lockText)}</div>
+        <div class="status-kv-sub">${esc(winText)}</div>
+      </div>
+      <div class="status-kv-box">
+        <div class="status-kv-label">Klima &amp; Wetter</div>
+        <div class="status-kv-val">${esc(tempText)}</div>
+        <div class="status-kv-sub">${precondActive === true ? "❄️ Vorklima an · " : ""}${esc(tempSub)}</div>
+      </div>
+    `;
+
+    // Bottom Right Card: Compact Leasing Snapshot + Last Trip preview
+    const cfg = state.leasingCfg;
+    const defaultCfg = isDemo() ? D.DEMO_LEASING_CFG : D.DEFAULT_LEASING_CFG;
+    const leaseStartDt = D.parseDateTime(`${cfg.startDate} 00:00`) || new Date(2026, 5, 5);
+    const leaseMonths = Math.max(6, Number(cfg.months) || defaultCfg.months);
+    const leaseAnnualKm = Math.max(1000, Number(cfg.annualKm) || defaultCfg.annualKm);
+    const leaseStartKm = Math.max(0, Number(cfg.startKm) || 0);
+    const leaseTotalQuota = Math.round((leaseAnnualKm / 12) * leaseMonths);
+    const leaseEndDt = new Date(leaseStartDt.getFullYear(), leaseStartDt.getMonth() + leaseMonths, leaseStartDt.getDate());
+    const leaseRefDt = refDt || new Date();
+    const leaseOdo = odoKm !== null ? odoKm : leaseStartKm;
+    const leaseDriven = Math.max(0, leaseOdo - leaseStartKm);
+    const leaseTotalDays = Math.max(1, (leaseEndDt.getTime() - leaseStartDt.getTime()) / 86400000);
+    const leaseElapsedDays = Math.max(1, Math.min(leaseTotalDays, (leaseRefDt.getTime() - leaseStartDt.getTime()) / 86400000));
+    const leaseSoll = (leaseElapsedDays / 365.25) * leaseAnnualKm;
+    const leaseDiff = leaseDriven - leaseSoll;
+    const leaseProjAnnual = (leaseDriven / leaseElapsedDays) * 365.25;
+    const leasePct = Math.min(100, (leaseDriven / leaseTotalQuota) * 100);
+    const leaseSollPct = Math.min(100, (leaseSoll / leaseTotalQuota) * 100);
+    const leaseColor = leaseDiff > 300 ? "#f87171" : (leaseDiff > 0 ? "#fbbf24" : "#34d399");
+    const leaseSign = leaseDiff >= 0 ? "+" : "";
+
+    $("statusLeasingMini").innerHTML = `
+      <div class="status-leasing-top tabular">
+        <div>
+          <span style="font-size:12px; color:var(--text-secondary);">Leasing-Hochrechnung</span>
+          <div style="font-size:17px; font-weight:700; color:#fff; margin-top:1px;">${D.formatSwissInt(leaseProjAnnual)} <span style="font-size:12px; font-weight:500; color:var(--text-secondary);">/ ${D.formatSwissInt(leaseAnnualKm)} km/J</span></div>
+        </div>
+        <span style="font-size:12.5px; font-weight:700; color:${leaseColor};">${leaseSign}${D.formatSwissInt(leaseDiff)} km ${leaseDiff > 0 ? "über Soll" : "im Rahmen"}</span>
+      </div>
+      <div class="leasing-bar-track" style="height:7px;">
+        <div class="leasing-bar-fill ${leaseDiff > 0 ? "over" : ""}" style="width:${leasePct.toFixed(1)}%"></div>
+        <div class="leasing-soll-marker" style="left:${leaseSollPct.toFixed(1)}%"></div>
+      </div>
+      <div class="kpi-sub tabular" style="display:flex; justify-content:space-between; gap:8px;">
+        <span>Ist: ${D.formatSwissInt(leaseDriven)} km</span>
+        <span>Kontingent: ${D.formatSwissInt(leaseTotalQuota)} km (${leaseMonths} Mt)</span>
+      </div>
+    `;
+
+    const lastTripEl = $("statusLastTripMini");
+    if (latestTrip) {
+      const places = resolveTripPlaces(latestTrip);
+      const socStr = latestTrip.socStart !== null && latestTrip.socEnd !== null
+        ? `${Math.round(latestTrip.socStart)}% → ${Math.round(latestTrip.socEnd)}%`
+        : "";
+      const consStr = latestTrip.displayCons !== null ? `${D.formatSwissDecimal(latestTrip.displayCons, 1)} kWh/100` : "";
+      lastTripEl.dataset.tripId = latestTrip.id;
+      lastTripEl.classList.remove("hidden");
+      lastTripEl.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
+          <span style="font-size:11px; color:var(--text-muted); font-weight:600; text-transform:uppercase; letter-spacing:0.04em;">Letzte Fahrt</span>
+          <span class="kpi-sub tabular">${D.formatDateCH(latestTrip.startDt)} · ${D.formatTime(latestTrip.startDt)}–${D.formatTime(latestTrip.endDt)}</span>
+        </div>
+        <div style="font-size:13.5px; font-weight:600; color:#fff; margin-bottom:4px;">${esc(places.startLabel)} → ${esc(places.endLabel)}</div>
+        <div class="kpi-sub tabular" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <strong style="color:var(--text);">${D.formatSwissDecimal(latestTrip.distKm, 1)} km</strong>
+          <span>${D.formatDurationMin(latestTrip.durationMin)}</span>
+          ${consStr ? `<span style="color:var(--accent-bright);">${consStr}</span>` : ""}
+          ${socStr ? `<span>${socStr}</span>` : ""}
+        </div>
+      `;
+    } else {
+      lastTripEl.removeAttribute("data-trip-id");
+      lastTripEl.classList.add("hidden");
+    }
+  }
+
   function renderAll() {
     renderHeader();
+    if (state.activeTab === "status") {
+      renderStatusTab();
+    }
     const filtered = getFilteredTrips();
     renderLogbookKpis(filtered);
     renderClassificationPanel();
@@ -3031,9 +3340,26 @@
 
     $("srcRealBtn").onclick = () => switchDataSource("real");
     $("srcDemoBtn").onclick = () => switchDataSource("demo");
+    $("switchRealFromDemo0").onclick = () => switchDataSource("real");
     $("switchRealFromDemo1").onclick = () => switchDataSource("real");
     $("switchRealFromDemo2").onclick = () => switchDataSource("real");
     $("switchRealFromDemo3").onclick = () => switchDataSource("real");
+    if ($("statusRefreshSyncBtn")) {
+      $("statusRefreshSyncBtn").onclick = () => runGitHubSync(false);
+    }
+    if ($("statusGotoLeasingBtn")) {
+      $("statusGotoLeasingBtn").onclick = () => {
+        state.activeTab = "leasing";
+        window.scrollTo({ top: 0, behavior: "instant" });
+        renderAll();
+      };
+    }
+    if ($("statusLastTripMini")) {
+      $("statusLastTripMini").onclick = () => {
+        const tid = $("statusLastTripMini").dataset.tripId;
+        if (tid) openTripDetail(tid);
+      };
+    }
     $("setupBtn").onclick = openSyncModal;
     if ($("mobileSetupBtn")) $("mobileSetupBtn").onclick = openSyncModal;
     $("exportCsvBtn").onclick = () => exportTrips("csv", "all", state.trips, null, "full");
@@ -3339,6 +3665,7 @@
       ? (savedClass === null ? true : savedClass === "true")
       : savedClass === "true";
     state.rawRealCsv = state.demoLock ? "" : (localStorage.getItem(D.STORAGE_KEYS.cachedCsv) || "");
+    state.realLiveStatus = state.demoLock ? null : D.loadCachedStatusJson();
     state.realZaptecSessions = state.demoLock ? [] : D.loadCachedZaptecSessions();
 
     const savedSource = localStorage.getItem(D.STORAGE_KEYS.dataSource);
