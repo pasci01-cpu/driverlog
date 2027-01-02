@@ -1774,85 +1774,137 @@
 
   function renderLeasingTrendChartSvg(points, mode, annualKm, selectedKey) {
     const W = 760;
-    const H = 216;
-    const padL = 62;
-    const padR = 18;
-    const padT = 18;
-    const padB = 30;
+    const H = 228;
+    const padL = 64;
+    const padR = 22;
+    const padT = 26;
+    const padB = 32;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const n = points.length;
+
+    const niceStep = (rawStep) => {
+      if (!Number.isFinite(rawStep) || rawStep <= 0) return 100;
+      const exp = Math.floor(Math.log10(rawStep));
+      const base = Math.pow(10, exp);
+      const frac = rawStep / base;
+      const nice = frac <= 1 ? 1 : (frac <= 2 ? 2 : (frac <= 2.5 ? 2.5 : (frac <= 5 ? 5 : 10)));
+      return nice * base;
+    };
 
     const weeklyBudget = annualKm / 52.1786;
     const vals = points.map((p) => (mode === "diff" ? p.diffKm : (mode === "proj" ? p.projectedAnnualKm : p.weekKm)));
     const refLineVal = mode === "diff" ? 0 : (mode === "proj" ? annualKm : weeklyBudget);
 
-    let minV = Math.min(refLineVal, ...vals);
-    let maxV = Math.max(refLineVal, ...vals);
-    if (mode === "week") minV = 0;
+    let rawMin = Math.min(refLineVal, ...vals);
+    let rawMax = Math.max(refLineVal, ...vals);
+    if (mode === "week") rawMin = 0;
 
-    const rawSpan = maxV - minV;
-    const padVal = rawSpan < 1 ? Math.max(100, Math.abs(refLineVal) * 0.15) : rawSpan * 0.16;
-    minV = mode === "week" ? 0 : (minV - padVal);
-    maxV = maxV + padVal;
+    const rawSpan = Math.max(1, rawMax - rawMin);
+    const padTopVal = mode === "week" ? rawSpan * 0.2 : rawSpan * 0.18;
+    const padBotVal = mode === "week" ? 0 : rawSpan * 0.16;
+    const targetSpan = Math.max(mode === "week" ? 100 : 200, (rawMax + padTopVal) - (rawMin - padBotVal));
+    const step = niceStep(targetSpan / 3.2);
+
+    const minV = mode === "week" ? 0 : Math.floor((rawMin - padBotVal) / step) * step;
+    let maxV = Math.ceil((rawMax + padTopVal) / step) * step;
+    if (maxV <= minV) maxV = minV + step * 3;
     const span = Math.max(1, maxV - minV);
 
-    const xAt = (i) => (n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
+    let xAt;
+    if (mode === "week") {
+      const maxGroupW = Math.min(plotW, Math.max(220, n * 124));
+      const groupStart = padL + (plotW - maxGroupW) / 2;
+      const slotSpan = maxGroupW / n;
+      xAt = (i) => groupStart + (i + 0.5) * slotSpan;
+    } else {
+      const insetX = n <= 4 ? Math.min(115, plotW * 0.24) : Math.min(28, plotW * 0.04);
+      xAt = (i) => (n === 1 ? padL + plotW / 2 : padL + insetX + (i / (n - 1)) * (plotW - insetX * 2));
+    }
     const yAt = (v) => padT + (1 - (v - minV) / span) * plotH;
 
-    // 4 horizontal gridlines
+    // Clean rounded horizontal gridlines
     const gridLines = [];
-    for (let g = 0; g <= 3; g++) {
-      const val = minV + (g / 3) * span;
-      const y = yAt(val);
+    for (let val = minV; val <= maxV + step * 0.001; val += step) {
+      const rounded = Math.abs(val) < 1e-6 ? 0 : val;
+      const y = yAt(rounded);
       const lbl = mode === "diff"
-        ? `${val > 0 ? "+" : ""}${D.formatSwissInt(val)}`
-        : D.formatSwissInt(val);
+        ? `${rounded > 0 ? "+" : ""}${D.formatSwissInt(rounded)}`
+        : D.formatSwissInt(rounded);
       gridLines.push(`
         <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#1e293b" stroke-width="1" />
-        <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10.5" font-family="Inter,system-ui,sans-serif">${lbl}</text>
+        <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10.5" font-family="Inter,system-ui,sans-serif">${lbl}</text>
       `);
     }
 
-    // Reference line (0 km Soll / Kontingent km/J / Wochenbudget)
+    // Reference line underneath series + pill label rendered ABOVE series so nothing overlaps
     const yRef = yAt(refLineVal);
     const refLabel = mode === "diff"
-      ? "Soll (0 km)"
-      : (mode === "proj" ? `Kontingent (${D.formatSwissInt(annualKm)} km/J)` : `Budget (${D.formatSwissInt(weeklyBudget)} km/Wo)`);
-    const refSvg = `
-      <line x1="${padL}" y1="${yRef.toFixed(1)}" x2="${W - padR}" y2="${yRef.toFixed(1)}" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5 4" />
-      <text x="${W - padR - 4}" y="${Math.max(padT + 10, yRef - 5).toFixed(1)}" text-anchor="end" fill="#cbd5e1" font-size="10.5" font-weight="600" font-family="Inter,system-ui,sans-serif">${refLabel}</text>
+      ? "Soll · 0 km"
+      : (mode === "proj" ? `Kontingent · ${D.formatSwissInt(annualKm)} km/J` : `Budget · ${D.formatSwissInt(weeklyBudget)} km/Wo`);
+    const refLineSvg = `
+      <line x1="${padL}" y1="${yRef.toFixed(1)}" x2="${W - padR}" y2="${yRef.toFixed(1)}" stroke="#94a3b8" stroke-width="1.35" stroke-dasharray="5 4" />
+    `;
+    const pillW = Math.max(96, refLabel.length * 6.3 + 18);
+    const pillH = 20;
+    const pillX = W - padR - pillW;
+    const pillY = Math.max(padT - 12, Math.min(H - padB - pillH - 2, yRef - pillH / 2));
+    const refPillSvg = `
+      <g pointer-events="none">
+        <rect x="${pillX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="6" fill="#0d1520" fill-opacity="0.92" stroke="#334155" stroke-width="1" />
+        <text x="${(pillX + pillW / 2).toFixed(1)}" y="${(pillY + 13.5).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="600" font-family="Inter,system-ui,sans-serif">${refLabel}</text>
+      </g>
     `;
 
     // X-axis tick labels (up to 8 evenly spaced labels)
     const maxLabels = 8;
-    const step = n <= maxLabels ? 1 : Math.ceil((n - 1) / (maxLabels - 1));
+    const tickStep = n <= maxLabels ? 1 : Math.ceil((n - 1) / (maxLabels - 1));
     const xLabels = [];
     for (let i = 0; i < n; i++) {
-      if (i === 0 || i === n - 1 || i % step === 0) {
+      if (i === 0 || i === n - 1 || i % tickStep === 0) {
         const x = xAt(i);
-        xLabels.push(`<text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-size="10.5" font-family="Inter,system-ui,sans-serif">${esc(points[i].shortLabel)}</text>`);
+        const isSel = points[i].weekKey === selectedKey;
+        xLabels.push(`<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="${isSel ? "#e2e8f0" : "#64748b"}" font-size="10.5" font-weight="${isSel ? "600" : "500"}" font-family="Inter,system-ui,sans-serif">${esc(points[i].shortLabel)}</text>`);
       }
     }
 
     let seriesSvg = "";
     if (mode === "week") {
-      const slotW = n === 1 ? 56 : Math.min(44, (plotW / n) * 0.68);
+      const maxGroupW = Math.min(plotW, Math.max(220, n * 124));
+      const slotSpan = maxGroupW / n;
+      const barW = Math.min(58, Math.max(12, slotSpan * 0.54));
       const yBase = yAt(0);
-      seriesSvg = points.map((p, i) => {
+      const defs = `
+        <defs>
+          <linearGradient id="leasingBarAmber" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#fbbf24" />
+            <stop offset="100%" stop-color="#d97706" />
+          </linearGradient>
+          <linearGradient id="leasingBarCyan" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#38bdf8" />
+            <stop offset="100%" stop-color="#0284c7" />
+          </linearGradient>
+        </defs>
+      `;
+      const bars = points.map((p, i) => {
         const cx = xAt(i);
         const y = yAt(p.weekKm);
-        const h = Math.max(2, yBase - y);
+        const h = Math.max(3, yBase - y);
         const over = p.weekKm > p.weeklyBudgetKm;
-        const fill = over ? "#f59e0b" : "#00adef";
+        const fill = over ? "url(#leasingBarAmber)" : "url(#leasingBarCyan)";
         const isSel = p.weekKey === selectedKey;
+        const valLabel = n <= 12
+          ? `<text x="${cx.toFixed(1)}" y="${Math.max(14, y - 7).toFixed(1)}" text-anchor="middle" fill="${isSel ? "#ffffff" : "#cbd5e1"}" font-size="11" font-weight="600" font-family="Inter,system-ui,sans-serif">${D.formatSwissInt(p.weekKm)} km</text>`
+          : "";
         return `
           <g class="leasing-pt-hit" data-leasing-week="${esc(p.weekKey)}">
-            <rect x="${(cx - slotW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${slotW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${fill}" fill-opacity="${isSel ? "1" : "0.78"}" stroke="${isSel ? "#ffffff" : "none"}" stroke-width="${isSel ? "1.6" : "0"}" />
+            <rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="6" fill="${fill}" fill-opacity="${isSel ? "1" : "0.84"}" stroke="${isSel ? "#ffffff" : "none"}" stroke-width="${isSel ? "1.6" : "0"}" />
+            ${valLabel}
             <title>${esc(p.shortLabel)} (${esc(p.rangeLabel)}): ${D.formatSwissDecimal(p.weekKm, 1)} km</title>
           </g>
         `;
       }).join("");
+      seriesSvg = `${defs}${bars}`;
     } else {
       const coords = points.map((p, i) => [xAt(i), yAt(mode === "diff" ? p.diffKm : p.projectedAnnualKm)]);
       const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ");
@@ -1879,12 +1931,19 @@
         const severelyOver = mode === "diff" ? p.diffKm > 300 : p.projectedAnnualKm > annualKm * 1.05;
         const col = severelyOver ? "#f87171" : (over ? "#fbbf24" : "#34d399");
         const isSel = p.weekKey === selectedKey;
-        const r = isSel ? 5.5 : (n > 20 ? 3.2 : 4.2);
+        const r = isSel ? 6 : (n > 20 ? 3.2 : 4.5);
+        const valText = mode === "diff"
+          ? `${p.diffKm >= 0 ? "+" : ""}${D.formatSwissInt(p.diffKm)} km`
+          : `${D.formatSwissInt(p.projectedAnnualKm)} km/J`;
+        const valLabel = n <= 8
+          ? `<text x="${cx.toFixed(1)}" y="${Math.max(14, cy - 11).toFixed(1)}" text-anchor="middle" fill="${isSel ? "#ffffff" : "#cbd5e1"}" font-size="11" font-weight="600" font-family="Inter,system-ui,sans-serif">${valText}</text>`
+          : "";
         return `
           <g class="leasing-pt-hit" data-leasing-week="${esc(p.weekKey)}">
             <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="12" fill="transparent" />
             <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${col}" stroke="${isSel ? "#ffffff" : "#0b111a"}" stroke-width="${isSel ? "2.2" : "1.5"}" />
-            <title>${esc(p.shortLabel)} (${esc(p.rangeLabel)}): ${mode === "diff" ? `${p.diffKm >= 0 ? "+" : ""}${D.formatSwissInt(p.diffKm)} km` : `${D.formatSwissInt(p.projectedAnnualKm)} km/J`}</title>
+            ${valLabel}
+            <title>${esc(p.shortLabel)} (${esc(p.rangeLabel)}): ${valText}</title>
           </g>
         `;
       }).join("");
@@ -1900,8 +1959,9 @@
     return `
       <svg class="leasing-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Wöchentlicher Leasing-Verlauf">
         ${gridLines.join("")}
-        ${refSvg}
+        ${refLineSvg}
         ${seriesSvg}
+        ${refPillSvg}
         ${xLabels.join("")}
       </svg>
     `;
